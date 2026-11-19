@@ -1,0 +1,74 @@
+"""One-time per-machine setup: configures Reaper for reapy AND registers the
+tnm-vofx Lua trigger script as a Reaper action, so there's nothing left to do
+manually in Reaper's Action List.
+
+For a standard (non-portable) Reaper install, the resource folder is found
+automatically -- Reaper can be open or closed.
+
+For a PORTABLE Reaper install, there's no fixed install location to look in,
+so detection instead requires a currently running Reaper process:
+    - Exactly one Reaper process must be running when this script is run
+      (zero or multiple instances -> can't tell which one you mean).
+    - If that's inconvenient, pass --resource-path pointing directly at that
+      install's folder (the folder containing reaper.exe / reaper.app / reaper
+      on a portable install is also its resource folder) to skip detection.
+
+Restart Reaper after this completes. Then in Reaper: Actions > Show action
+list..., search "tnm_trigger_region_tool", and assign a toolbar button or
+keyboard shortcut to it.
+"""
+
+import reapy
+import typer
+from reapy.config.resource_path import get_resource_path
+
+from tnm_vofx.reaper_setup import TRIGGER_LUA_SCRIPT, register_lua_action
+
+app = typer.Typer(add_completion=False)
+
+
+@app.command()
+def main(
+    resource_path: str = typer.Option(
+        None,
+        "--resource-path",
+        help="Reaper resource folder to configure directly, skipping auto-detection. "
+        "Required for a portable install if you don't want to rely on process detection.",
+    ),
+):
+    if resource_path:
+        resolved_path = resource_path
+    else:
+        typer.echo(
+            "Looking for Reaper... (if this is a portable install, make sure "
+            "exactly one Reaper process is currently running)"
+        )
+        try:
+            resolved_path = get_resource_path(detect_portable_install=True)
+        except RuntimeError as exc:
+            typer.secho(f"Auto-detection failed: {exc}", fg=typer.colors.RED)
+            typer.echo(
+                "If you're running a portable Reaper, either make sure exactly one "
+                "instance is running and try again, or re-run this with "
+                "--resource-path pointing at that install's folder."
+            )
+            raise typer.Exit(code=1) from exc
+        if resolved_path is None:
+            typer.secho("Couldn't find a Reaper resource folder.", fg=typer.colors.RED)
+            raise typer.Exit(code=1)
+
+    typer.echo(f"Configuring Reaper resource folder: {resolved_path}")
+    reapy.configure_reaper(resource_path=resolved_path)
+
+    action_id = register_lua_action(resolved_path, TRIGGER_LUA_SCRIPT)
+    typer.secho(f"Registered trigger action ({action_id}): {TRIGGER_LUA_SCRIPT.name}", fg=typer.colors.GREEN)
+
+    typer.echo(
+        'In Reaper: Actions > Show action list..., search "tnm_trigger_region_tool", '
+        "and assign a toolbar button or keyboard shortcut to it."
+    )
+    typer.secho("Done. Restart Reaper for these changes to take effect.", fg=typer.colors.GREEN)
+
+
+if __name__ == "__main__":
+    app()

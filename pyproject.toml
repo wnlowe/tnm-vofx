@@ -1,0 +1,40 @@
+[project]
+name = "tnm-vofx"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "William Lowe", email = "43211247+wnlowe@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi[standard]>=0.165.0",
+    "openpyxl>=3.1.5",
+    "pandas>=3.1.1",
+    "pyside6>=6.12.0",
+    "python-reapy>=0.10.0",
+    "rapidfuzz>=3.14.6",
+    "rpp>=0.5",
+    "typer>=0.29.2",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[project.scripts]
+tnm-vofx = "tnm_vofx.app_tray:main"
+tnm-vofx-ptrpp = "tnm_vofx.ptrpp.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.29,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-qt>=4.5.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff.lint]
+# B008: Typer's `param: Path = typer.Argument(...)` default-call pattern is the
+# library's documented idiom, not a mutable-default-argument bug.
+ignore = ["B008"]

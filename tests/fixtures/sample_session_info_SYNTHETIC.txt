@@ -1,0 +1,33 @@
+SESSION NAME:	Test Game VO Session
+SAMPLE RATE:	48000 Hz
+BIT DEPTH:	24-bit
+SESSION START TIMECODE:	01:00:00:00
+TIMECODE FORMAT:	25 Frame
+
+F I L E S   I N   S E S S I O N
+Filename	Location
+Hero_Line_01.wav	Audio Files
+Hero_Line_02.wav	Audio Files
+Villain_Line_01.wav	Audio Files
+
+M A R K E R S   L I S T I N G
+#	Location	Time Reference	Units	Name	Comments
+1	01:00:00:00	0	Samples	Scene Start	
+2	01:00:10:00	480000	Samples	Scene End	
+
+TRACK NAME:	VO_Hero
+TRACK COMMENTS:	
+USER DELAY:	0 Samples
+
+C L I P S   I N   T R A C K
+Channel	Event	Clip Name	Start Time	End Time	Duration	State	Source File
+1	1	Hero_Line_01	01:00:01:00	01:00:03:12	00:00:02:12	Unmuted	Hero_Line_01.wav
+1	2	Hero_Line_02	01:00:05:00	01:00:06:00	00:00:01:00	Unmuted	Hero_Line_02.wav
+
+TRACK NAME:	VO_Villain
+TRACK COMMENTS:	
+USER DELAY:	0 Samples
+
+C L I P S   I N   T R A C K
+Channel	Event	Clip Name	Start Time	End Time	Duration	State	Source File
+1	1	Villain_Line_01	01:00:00:00	01:00:03:00	00:00:03:00	Unmuted	Villain_Line_01.wav
