@@ -19,7 +19,9 @@ from tnm_vofx.region_tool import spreadsheet
 from tnm_vofx.region_tool.reaper_client import ReaperUnavailableError, current_project
 from tnm_vofx.region_tool.settings import (
     ProjectSettings,
+    load_global_settings,
     load_project_settings,
+    save_global_settings,
     save_project_settings,
 )
 
@@ -75,12 +77,22 @@ class IngestionDialog(QDialog):
         self._load_existing_settings()
 
     def _load_existing_settings(self) -> None:
+        project = None
         try:
             project = current_project()
         except ReaperUnavailableError:
-            self.status_label.setText("Reaper is not reachable; settings will apply once it's connected.")
-            return
-        settings = load_project_settings(project)
+            self.status_label.setText(
+                "Reaper is not reachable -- showing your last-used spreadsheet settings for this "
+                "machine; project-specific settings will apply once Reaper is connected."
+            )
+
+        # Project-specific settings (saved for THIS project) always win; a fresh
+        # project with none yet falls back to the last-used settings on this
+        # machine, so the dialog doesn't start blank every time.
+        settings = load_project_settings(project) if project is not None else ProjectSettings()
+        if not settings.spreadsheet_path:
+            settings = load_global_settings()
+
         if settings.spreadsheet_path:
             self.path_field.setText(settings.spreadsheet_path)
             self._load_columns(settings.spreadsheet_path)
@@ -136,4 +148,5 @@ class IngestionDialog(QDialog):
             last_character=existing.last_character,
         )
         save_project_settings(project, settings)
+        save_global_settings(settings)
         self.accept()

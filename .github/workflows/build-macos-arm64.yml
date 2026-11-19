@@ -1,0 +1,59 @@
+name: Build macOS (arm64)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "reaper_scripts/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/build-macos-arm64.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    # macos-latest is Apple Silicon (arm64) as of macOS 26 runners; macos-14
+    # (Intel/x86_64-era label) was retired 2026-11-02.
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        run: uv sync --group build
+
+      - name: Build macOS app bundle
+        run: |
+          uv run pyinstaller \
+            --name tnm-vofx \
+            --windowed \
+            --noconfirm \
+            --clean \
+            --paths src \
+            --add-data "src/tnm_vofx/theming/assets:tnm_vofx/theming/assets" \
+            src/tnm_vofx/app_tray.py
+
+      - name: Verify the app launches
+        run: |
+          "dist/tnm-vofx.app/Contents/MacOS/tnm-vofx" &
+          APP_PID=$!
+          sleep 5
+          curl -sf http://127.0.0.1:8765/health
+          kill "$APP_PID"
+
+      - name: Zip app bundle
+        run: |
+          cd dist
+          ditto -c -k --sequesterRsrc --keepParent tnm-vofx.app tnm-vofx-macos-arm64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tnm-vofx-macos-arm64
+          path: dist/tnm-vofx-macos-arm64.zip
+          if-no-files-found: error

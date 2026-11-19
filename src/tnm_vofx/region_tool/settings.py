@@ -1,4 +1,6 @@
-"""Per-project settings, persisted into the Reaper project itself via ExtState.
+"""Per-project settings, persisted into the Reaper project itself via ExtState,
+plus a per-machine fallback so the ingestion dialog doesn't start blank for
+every new project.
 
 ExtState written through SetProjExtState is saved inside the .rpp file on project
 save, so the spreadsheet path/column mapping/last-used Character travels with the
@@ -7,13 +9,25 @@ a sidecar file, which would need to track project renames/moves itself.
 
 Category is intentionally NOT persisted: it always starts blank in the dialog,
 per product decision.
+
+Most studios reuse the same spreadsheet and column layout across many Reaper
+projects, so the ingestion dialog also remembers the last-used spreadsheet path
+and column mapping in a per-machine app-data file (not per-project ExtState,
+since a fresh project has no ExtState yet). Per-project settings, once saved,
+always take priority over this machine-wide fallback -- it only pre-fills the
+dialog before a project has its own settings. last_character is deliberately
+excluded from the machine-wide copy: it's meaningfully per-project/per-character,
+not a sensible global default.
 """
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+
+from tnm_vofx.config.paths import app_data_dir
 
 EXT_STATE_SECTION = "tnm_vofx"
 EXT_STATE_KEY = "settings_json"
+GLOBAL_SETTINGS_FILENAME = "last_spreadsheet_settings.json"
 
 
 @dataclass
@@ -41,3 +55,24 @@ def load_project_settings(project) -> ProjectSettings:
 
 def save_project_settings(project, settings: ProjectSettings) -> None:
     project.set_ext_state(EXT_STATE_SECTION, EXT_STATE_KEY, json.dumps(asdict(settings)))
+
+
+def _global_settings_path():
+    return app_data_dir() / GLOBAL_SETTINGS_FILENAME
+
+
+def load_global_settings() -> ProjectSettings:
+    path = _global_settings_path()
+    if not path.is_file():
+        return ProjectSettings()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return ProjectSettings()
+    return ProjectSettings(**{**asdict(ProjectSettings()), **data})
+
+
+def save_global_settings(settings: ProjectSettings) -> None:
+    # last_character is per-project/per-character, not a sensible machine-wide default.
+    global_settings = replace(settings, last_character="")
+    _global_settings_path().write_text(json.dumps(asdict(global_settings)), encoding="utf-8")
