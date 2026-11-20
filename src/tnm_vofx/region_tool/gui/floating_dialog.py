@@ -19,7 +19,11 @@ from PySide6.QtWidgets import (
 from tnm_vofx.region_tool import reaper_actions, spreadsheet
 from tnm_vofx.region_tool.gui.autocomplete_widget import AutocompleteField
 from tnm_vofx.region_tool.reaper_client import ReaperUnavailableError, current_project
-from tnm_vofx.region_tool.settings import load_project_settings, save_project_settings
+from tnm_vofx.region_tool.settings import (
+    load_folder_words,
+    load_project_settings,
+    save_project_settings,
+)
 from tnm_vofx.theming.icons import phosphor_icon
 
 logger = logging.getLogger("tnm_vofx.region_tool.gui.floating_dialog")
@@ -134,6 +138,8 @@ class FloatingDialog(QDialog):
             QMessageBox.warning(self, "Name Regions", "Pick both a Character and a Category.")
             return
 
+        folder_words = load_folder_words()
+
         # The category becomes part of every region name, so a typo would quietly
         # produce "<typo>/MISSING_1"...: confirm values that aren't in the sheet.
         unknown = [
@@ -149,7 +155,7 @@ class FloatingDialog(QDialog):
                 self,
                 "Name Regions",
                 f"{' and '.join(unknown)} isn't in the spreadsheet, so every region would be named "
-                f"{reaper_actions.category_prefix(category)}/MISSING_n.\n\nCreate the regions anyway?",
+                f"{reaper_actions.category_prefix(category, folder_words)}/MISSING_n.\n\nCreate the regions anyway?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -166,7 +172,7 @@ class FloatingDialog(QDialog):
         )
 
         try:
-            result = reaper_actions.run_region_naming(self._project, category, dlgids)
+            result = reaper_actions.run_region_naming(self._project, category, dlgids, folder_words)
         except Exception as exc:
             logger.exception("Region creation failed")
             QMessageBox.critical(self, "Name Regions", f"Failed to create regions: {exc}")

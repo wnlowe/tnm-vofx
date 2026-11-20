@@ -28,6 +28,8 @@ from tnm_vofx.config.paths import app_data_dir
 EXT_STATE_SECTION = "tnm_vofx"
 EXT_STATE_KEY = "settings_json"
 GLOBAL_SETTINGS_FILENAME = "last_spreadsheet_settings.json"
+FOLDER_WORDS_FILENAME = "folder_words.json"
+DEFAULT_FOLDER_WORDS = ["Mantle"]
 
 
 @dataclass
@@ -77,3 +79,37 @@ def save_global_settings(settings: ProjectSettings) -> None:
     # last_character is per-project/per-character, not a sensible machine-wide default.
     global_settings = replace(settings, last_character="")
     _global_settings_path().write_text(json.dumps(asdict(global_settings)), encoding="utf-8")
+
+
+# Folder words (e.g. "Mantle"): a category containing one gets its own region
+# folder level -- see reaper_actions.category_prefix. One machine-wide, ordered
+# list (first match wins), edited in Configure Spreadsheet.
+
+
+def clean_folder_words(words: list[str]) -> list[str]:
+    """Trimmed, non-empty, no duplicates (ignoring case), no "/", order kept."""
+    cleaned: list[str] = []
+    for word in words:
+        word = str(word).strip()
+        if word and "/" not in word and word.lower() not in (w.lower() for w in cleaned):
+            cleaned.append(word)
+    return cleaned
+
+
+def _folder_words_path():
+    return app_data_dir() / FOLDER_WORDS_FILENAME
+
+
+def load_folder_words() -> list[str]:
+    path = _folder_words_path()
+    if not path.is_file():
+        return list(DEFAULT_FOLDER_WORDS)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return list(DEFAULT_FOLDER_WORDS)
+    return clean_folder_words(data) if isinstance(data, list) else list(DEFAULT_FOLDER_WORDS)
+
+
+def save_folder_words(words: list[str]) -> None:
+    _folder_words_path().write_text(json.dumps(clean_folder_words(words)), encoding="utf-8")

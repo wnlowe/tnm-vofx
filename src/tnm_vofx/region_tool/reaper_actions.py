@@ -9,7 +9,12 @@ in sheet order) for as long as there are IDs; the remaining items are named
 MISSING_1, MISSING_2, ... Each name is prefixed with the category:
 
     <Category>/<DLG ID or MISSING_n>
-    Mantle/<Category without "Mantle">/<DLG ID or MISSING_n>   (category contains "Mantle", any case)
+    <Word>/<Category without Word>/<DLG ID or MISSING_n>
+
+The second form applies when the category contains a "folder word" (any
+capitalization) from the machine-wide list in Configure Spreadsheet -- by
+default just "Mantle". If several listed words appear, the first one in the
+list wins.
 """
 
 import logging
@@ -19,8 +24,7 @@ from dataclasses import dataclass
 logger = logging.getLogger("tnm_vofx.region_tool.reaper_actions")
 
 _SEPARATOR = r"[_\-\s]"
-# "Mantle" (any capitalization) with the separators on either side, so they can be tidied.
-_MANTLE_RE = re.compile(rf"({_SEPARATOR}*)mantle({_SEPARATOR}*)", re.IGNORECASE)
+DEFAULT_FOLDER_WORDS = ("Mantle",)
 
 
 @dataclass
@@ -29,19 +33,32 @@ class RegionAssignment:
     name: str
 
 
-def category_prefix(category: str) -> str:
-    """The region-name prefix for a category.
+def category_prefix(category: str, folder_words=DEFAULT_FOLDER_WORDS) -> str:
+    """The region-name prefix for a category (examples with folder word "Mantle").
 
     "LightAttack"        -> "LightAttack"
     "HeavyMantleExit"    -> "Mantle/HeavyExit"
     "Heavy_Mantle_Exit"  -> "Mantle/Heavy_Exit"   (one separator kept between the remaining words)
     "Mantle_Exit"        -> "Mantle/Exit"         (no separator left dangling)
     "Mantle"             -> "Mantle"
+
+    The folder is spelled as the word is written in the list; the first listed
+    word found in the category is used.
     """
     category = category.strip()
-    if not _MANTLE_RE.search(category):
-        return category
+    for word in folder_words:
+        word = word.strip()
+        if not word:
+            continue
+        # The word (any capitalization) with the separators on either side, so they can be tidied.
+        pattern = re.compile(rf"({_SEPARATOR}*){re.escape(word)}({_SEPARATOR}*)", re.IGNORECASE)
+        if pattern.search(category):
+            rest = _remove_word(pattern, category)
+            return f"{word}/{rest}" if rest else word
+    return category
 
+
+def _remove_word(pattern: re.Pattern, category: str) -> str:
     def tidy(match: re.Match) -> str:
         before, after = match.group(1), match.group(2)
         at_edge = match.start() == 0 or match.end() == len(category)
@@ -50,13 +67,14 @@ def category_prefix(category: str) -> str:
         # was glued on ("HeavyMantleExit" -> "HeavyExit"). At an edge: drop them.
         return "" if at_edge else (before or after)[:1]
 
-    rest = _MANTLE_RE.sub(tidy, category).strip("_- ")
-    return f"Mantle/{rest}" if rest else "Mantle"
+    return pattern.sub(tidy, category).strip("_- ")
 
 
-def region_names(category: str, dlgids: list[str], count: int) -> list[str]:
+def region_names(
+    category: str, dlgids: list[str], count: int, folder_words=DEFAULT_FOLDER_WORDS
+) -> list[str]:
     """Names for `count` regions: DLG IDs while they last, then MISSING_1, MISSING_2, ..."""
-    prefix = category_prefix(category)
+    prefix = category_prefix(category, folder_words)
     names = []
     for index in range(count):
         tail = dlgids[index] if index < len(dlgids) else f"MISSING_{index - len(dlgids) + 1}"
@@ -76,9 +94,11 @@ def get_unmuted_selected_items_sorted(project) -> list:
     return sorted(items, key=sort_key)
 
 
-def assign_names(items: list, category: str, dlgids: list[str]) -> list[RegionAssignment]:
+def assign_names(
+    items: list, category: str, dlgids: list[str], folder_words=DEFAULT_FOLDER_WORDS
+) -> list[RegionAssignment]:
     """One assignment per item, in the given (chronological) order."""
-    names = region_names(category, dlgids, len(items))
+    names = region_names(category, dlgids, len(items), folder_words)
     return [RegionAssignment(item=item, name=name) for item, name in zip(items, names)]
 
 
@@ -108,10 +128,12 @@ class NamingResult:
     unused_dlgids: int  # DLG IDs left over (more IDs than items)
 
 
-def run_region_naming(project, category: str, dlgids_in_spreadsheet_order: list[str]) -> NamingResult:
+def run_region_naming(
+    project, category: str, dlgids_in_spreadsheet_order: list[str], folder_words=DEFAULT_FOLDER_WORDS
+) -> NamingResult:
     """Full pipeline: selected unmuted items -> chronological -> named -> regions."""
     items = get_unmuted_selected_items_sorted(project)
-    assignments = assign_names(items, category, dlgids_in_spreadsheet_order)
+    assignments = assign_names(items, category, dlgids_in_spreadsheet_order, folder_words)
     regions = create_regions(project, assignments)
     named = min(len(items), len(dlgids_in_spreadsheet_order))
     return NamingResult(

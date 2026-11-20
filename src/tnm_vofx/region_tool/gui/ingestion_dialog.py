@@ -10,17 +10,22 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from tnm_vofx.region_tool import spreadsheet
 from tnm_vofx.region_tool.reaper_client import ReaperUnavailableError, current_project
 from tnm_vofx.region_tool.settings import (
     ProjectSettings,
+    clean_folder_words,
+    load_folder_words,
     load_global_settings,
     load_project_settings,
+    save_folder_words,
     save_global_settings,
     save_project_settings,
 )
@@ -79,6 +84,7 @@ class IngestionDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.addLayout(form)
+        layout.addWidget(self._build_folder_words())
         layout.addWidget(self.status_label)
         layout.addLayout(button_row)
 
@@ -166,7 +172,91 @@ class IngestionDialog(QDialog):
         if index >= 0:
             combo.setCurrentIndex(index)
 
+    # -- folder words (machine-wide) ------------------------------------------
+
+    def _build_folder_words(self) -> QWidget:
+        """Editor for the folder-word list: Add, Remove, and Up/Down (order matters: first match wins)."""
+        box = QWidget(self)
+        heading = QLabel("<b>Folder words</b> (this computer, all projects)", box)
+        explanation = QLabel(
+            "A category containing one of these words gets its own folder in the region name, "
+            'e.g. with "Mantle": HeavyMantleExit → Mantle/HeavyExit/DLG_001. '
+            "If a category contains several, the highest in the list is used.",
+            box,
+        )
+        explanation.setWordWrap(True)
+
+        self.folder_words_list = QListWidget(box)
+        self.folder_words_list.setMaximumHeight(110)
+        self.folder_words_list.addItems(load_folder_words())
+
+        self.new_word_field = QLineEdit(box)
+        self.new_word_field.setPlaceholderText("New word, e.g. Vault")
+        self.new_word_field.returnPressed.connect(self._add_folder_word)
+        add_button = QPushButton("Add", box)
+        add_button.clicked.connect(self._add_folder_word)
+        remove_button = QPushButton("Remove", box)
+        remove_button.clicked.connect(self._remove_folder_word)
+        up_button = QPushButton("Move Up", box)
+        up_button.clicked.connect(lambda: self._move_folder_word(-1))
+        down_button = QPushButton("Move Down", box)
+        down_button.clicked.connect(lambda: self._move_folder_word(1))
+
+        add_row = QHBoxLayout()
+        add_row.addWidget(self.new_word_field, 1)
+        add_row.addWidget(add_button)
+        order_row = QHBoxLayout()
+        order_row.addWidget(up_button)
+        order_row.addWidget(down_button)
+        order_row.addStretch(1)
+        order_row.addWidget(remove_button)
+
+        column = QVBoxLayout(box)
+        column.setContentsMargins(0, 8, 0, 0)
+        column.addWidget(heading)
+        column.addWidget(explanation)
+        column.addWidget(self.folder_words_list)
+        column.addLayout(order_row)
+        column.addLayout(add_row)
+        return box
+
+    def folder_words(self) -> list[str]:
+        return [self.folder_words_list.item(i).text() for i in range(self.folder_words_list.count())]
+
+    def _add_folder_word(self) -> None:
+        word = self.new_word_field.text().strip()
+        if not word:
+            return
+        if "/" in word:
+            QMessageBox.warning(self, "Folder words", 'A folder word can\'t contain "/".')
+            return
+        if word.lower() in (w.lower() for w in self.folder_words()):
+            QMessageBox.information(self, "Folder words", f'"{word}" is already in the list.')
+            return
+        self.folder_words_list.addItem(word)
+        self.folder_words_list.setCurrentRow(self.folder_words_list.count() - 1)
+        self.new_word_field.clear()
+
+    def _remove_folder_word(self) -> None:
+        row = self.folder_words_list.currentRow()
+        if row >= 0:
+            self.folder_words_list.takeItem(row)
+
+    def _move_folder_word(self, step: int) -> None:
+        row = self.folder_words_list.currentRow()
+        target = row + step
+        if row < 0 or not 0 <= target < self.folder_words_list.count():
+            return
+        item = self.folder_words_list.takeItem(row)
+        self.folder_words_list.insertItem(target, item)
+        self.folder_words_list.setCurrentRow(target)
+
+    # -- save ----------------------------------------------------------------
+
     def _on_save(self) -> None:
+        # Machine-wide, independent of the project: saved even if the rest can't be.
+        save_folder_words(clean_folder_words(self.folder_words()))
+
         if self._df is None:
             QMessageBox.warning(self, "Configure Spreadsheet", "Pick a spreadsheet first.")
             return
