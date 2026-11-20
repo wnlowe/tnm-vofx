@@ -97,7 +97,7 @@ class FloatingDialog(QDialog):
             return
 
         try:
-            self._sheet = spreadsheet.load_sheet(self._settings.spreadsheet_path)
+            self._sheet = spreadsheet.load_sheet(self._settings.spreadsheet_path, self._settings.sheet_name)
         except Exception as exc:
             logger.exception("Failed to load spreadsheet")
             self.status_label.setText(f"Couldn't load spreadsheet: {exc}")
@@ -134,6 +134,28 @@ class FloatingDialog(QDialog):
             QMessageBox.warning(self, "Name Regions", "Pick both a Character and a Category.")
             return
 
+        # The category becomes part of every region name, so a typo would quietly
+        # produce "<typo>/MISSING_1"...: confirm values that aren't in the sheet.
+        unknown = [
+            f'{label} "{value}"'
+            for label, value, column in (
+                ("Character", character, self._settings.character_col),
+                ("Category", category, self._settings.category_col),
+            )
+            if value not in spreadsheet.unique_values(self._sheet, column)
+        ]
+        if unknown:
+            answer = QMessageBox.question(
+                self,
+                "Name Regions",
+                f"{' and '.join(unknown)} isn't in the spreadsheet, so every region would be named "
+                f"{reaper_actions.category_prefix(category)}/MISSING_n.\n\nCreate the regions anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
         dlgids = spreadsheet.filter_exact(
             self._sheet,
             character_col=self._settings.character_col,
@@ -144,20 +166,27 @@ class FloatingDialog(QDialog):
         )
 
         try:
-            regions = reaper_actions.run_region_naming(self._project, dlgids)
+            result = reaper_actions.run_region_naming(self._project, category, dlgids)
         except Exception as exc:
             logger.exception("Region creation failed")
             QMessageBox.critical(self, "Name Regions", f"Failed to create regions: {exc}")
             return
 
+        if not result.regions:
+            QMessageBox.information(self, "Name Regions", "No unmuted items are selected, so no regions were created.")
+            return
+
         self._settings.last_character = character
         save_project_settings(self._project, self._settings)
 
-        n_selected_unmuted = len(reaper_actions.get_unmuted_selected_items_sorted(self._project))
-        leftover_items = max(0, n_selected_unmuted - len(regions))
-        message = f"Created {len(regions)} region(s)."
-        if leftover_items:
-            message += f" {leftover_items} selected item(s) had no matching row and were left unnamed."
+        message = f"Created {len(result.regions)} region(s)."
+        if result.missing:
+            message += (
+                f"\n{result.missing} had no DLG ID left in the spreadsheet and were named "
+                f"MISSING_1 to MISSING_{result.missing}."
+            )
+        if result.unused_dlgids:
+            message += f"\n{result.unused_dlgids} DLG ID(s) for this Character and Category weren't used."
         QMessageBox.information(self, "Name Regions", message)
 
         self.accept()

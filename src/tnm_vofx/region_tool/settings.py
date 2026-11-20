@@ -33,6 +33,7 @@ GLOBAL_SETTINGS_FILENAME = "last_spreadsheet_settings.json"
 @dataclass
 class ProjectSettings:
     spreadsheet_path: str = ""
+    sheet_name: str = ""  # workbook sheet to read; "" = first sheet (and always for CSV)
     character_col: str = ""
     category_col: str = ""
     dlgid_col: str = ""

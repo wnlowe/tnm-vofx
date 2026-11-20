@@ -45,12 +45,20 @@ class IngestionDialog(QDialog):
         path_row.addWidget(self.path_field)
         path_row.addWidget(browse_button)
 
+        # Workbooks: only the chosen sheet is read (other sheets may reuse the
+        # same column names for unrelated rows). Hidden for CSV files.
+        self.sheet_combo = QComboBox(self)
+        self.sheet_combo.currentTextChanged.connect(self._on_sheet_changed)
+
         self.character_combo = QComboBox(self)
         self.category_combo = QComboBox(self)
         self.dlgid_combo = QComboBox(self)
 
         form = QFormLayout()
+        self._form = form
         form.addRow("Spreadsheet", path_row)
+        form.addRow("Sheet", self.sheet_combo)
+        form.setRowVisible(self.sheet_combo, False)
         form.addRow("Character column", self.character_combo)
         form.addRow("Category column", self.category_combo)
         form.addRow("DLGID column", self.dlgid_combo)
@@ -95,6 +103,7 @@ class IngestionDialog(QDialog):
 
         if settings.spreadsheet_path:
             self.path_field.setText(settings.spreadsheet_path)
+            self._load_sheets(settings.spreadsheet_path, preferred=settings.sheet_name)
             self._load_columns(settings.spreadsheet_path)
             self._select_combo(self.character_combo, settings.character_col)
             self._select_combo(self.category_combo, settings.category_col)
@@ -107,11 +116,40 @@ class IngestionDialog(QDialog):
         if not path:
             return
         self.path_field.setText(path)
+        self._load_sheets(path)
         self._load_columns(path)
+
+    def _selected_sheet(self) -> str:
+        return self.sheet_combo.currentText() if self._form.isRowVisible(self.sheet_combo) else ""
+
+    def _load_sheets(self, path: str, preferred: str = "") -> None:
+        """Fill the Sheet list for a workbook (preferring the saved sheet); hide it for CSV."""
+        try:
+            names = spreadsheet.sheet_names(path)
+        except Exception as exc:
+            logger.exception("Failed to list sheets")
+            QMessageBox.critical(self, "Configure Spreadsheet", f"Couldn't read spreadsheet: {exc}")
+            names = []
+        self.sheet_combo.blockSignals(True)  # columns are loaded once, by the caller
+        self.sheet_combo.clear()
+        self.sheet_combo.addItems(names)
+        if preferred in names:
+            self.sheet_combo.setCurrentText(preferred)
+        self.sheet_combo.blockSignals(False)
+        self._form.setRowVisible(self.sheet_combo, bool(names))
+
+    def _on_sheet_changed(self, _sheet: str) -> None:
+        path = self.path_field.text()
+        if not path:
+            return
+        previous = {c: c.currentText() for c in (self.character_combo, self.category_combo, self.dlgid_combo)}
+        self._load_columns(path)
+        for combo, value in previous.items():  # same layout on another sheet: keep the picks
+            self._select_combo(combo, value)
 
     def _load_columns(self, path: str) -> None:
         try:
-            self._df = spreadsheet.load_sheet(path)
+            self._df = spreadsheet.load_sheet(path, self._selected_sheet())
         except Exception as exc:
             logger.exception("Failed to load spreadsheet")
             QMessageBox.critical(self, "Configure Spreadsheet", f"Couldn't read spreadsheet: {exc}")
@@ -142,6 +180,7 @@ class IngestionDialog(QDialog):
         existing = load_project_settings(project)
         settings = ProjectSettings(
             spreadsheet_path=self.path_field.text(),
+            sheet_name=self._selected_sheet(),
             character_col=self.character_combo.currentText(),
             category_col=self.category_combo.currentText(),
             dlgid_col=self.dlgid_combo.currentText(),

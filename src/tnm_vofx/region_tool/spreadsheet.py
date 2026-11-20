@@ -10,11 +10,35 @@ from pathlib import Path
 import pandas as pd
 
 
-def load_sheet(path: str | Path) -> pd.DataFrame:
+def is_workbook(path: str | Path) -> bool:
+    """Excel workbooks have sheets to choose from; CSV files don't."""
+    return Path(path).suffix.lower() != ".csv"
+
+
+def sheet_names(path: str | Path) -> list[str]:
+    """Sheets in a workbook, in workbook order ([] for CSV)."""
+    if not is_workbook(path):
+        return []
+    with pd.ExcelFile(path, engine="openpyxl") as workbook:
+        return list(workbook.sheet_names)
+
+
+def load_sheet(path: str | Path, sheet_name: str = "") -> pd.DataFrame:
+    """One sheet of a workbook (the one chosen in Configure Spreadsheet), or a CSV.
+
+    Only that sheet is read: other sheets may hold unrelated rows using the same
+    column names. An empty sheet_name (settings saved before sheets could be
+    chosen) means the first sheet.
+    """
     path = Path(path)
-    if path.suffix.lower() == ".csv":
+    if not is_workbook(path):
         return pd.read_csv(path, dtype=str, keep_default_na=False)
-    return pd.read_excel(path, dtype=str, engine="openpyxl", keep_default_na=False)
+    if sheet_name and sheet_name not in sheet_names(path):
+        raise ValueError(
+            f"The sheet \"{sheet_name}\" isn't in {path.name} any more. "
+            "Open Configure Spreadsheet (the gear icon) and pick a sheet."
+        )
+    return pd.read_excel(path, sheet_name=sheet_name or 0, dtype=str, engine="openpyxl", keep_default_na=False)
 
 
 def column_names(df: pd.DataFrame) -> list[str]:
