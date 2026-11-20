@@ -31,6 +31,7 @@ def create_app(bridge: TriggerBridge) -> FastAPI:
 
     @app.post("/trigger")
     async def trigger() -> dict:
+        logger.info("Trigger received from Reaper")
         bridge.trigger_received.emit()
         return {"status": "ok"}
 

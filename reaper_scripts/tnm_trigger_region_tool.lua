@@ -22,14 +22,26 @@ if port == "" or not port:match("^%d+$") then
   return
 end
 
--- Run curl directly (no shell, so no console window flashes on Windows) and
--- wait up to 3 s for the reply. ExecProcess returns "<exit code>\n<output>".
 local url = "http://127.0.0.1:" .. port .. "/trigger"
-local result = reaper.ExecProcess('curl -s -m 2 -X POST "' .. url .. '"', 3000)
-local exit_code = result and tonumber(result:match("^(%-?%d+)")) or -1
 
-if exit_code ~= 0 then
+-- Send the request with curl and return (ok, detail-for-the-error-message).
+local function send_trigger()
+  if reaper.GetOS():match("Win") then
+    -- ExecProcess runs curl without a shell, so no console window flashes.
+    -- It returns "<exit code>\n<output>", and waits up to 3 s here.
+    local result = reaper.ExecProcess('curl.exe -s -m 2 -X POST "' .. url .. '"', 3000)
+    local code = result and tonumber(result:match("^(%-?%d+)"))
+    return code == 0, "ExecProcess result: " .. (tostring(result):gsub("%s+", " "))
+  end
+  -- macOS: a normal shell command with curl's full path (always present on macOS).
+  local ok, how, code = os.execute('/usr/bin/curl -s -m 2 -X POST "' .. url .. '" >/dev/null 2>&1')
+  return ok == true or ok == 0, "curl " .. tostring(how) .. " " .. tostring(code)
+end
+
+local ok, detail = send_trigger()
+if not ok then
   show("tnm-vofx didn't respond.\n\n" ..
        "Quit and reopen the tnm-vofx app, then try again. If it keeps happening, " ..
-       "use \"Show Log Folder\" in the tnm-vofx menu and send the log to support.")
+       "use \"Show Log Folder\" in the tnm-vofx menu and send the log to support.\n\n" ..
+       "(Details: port " .. port .. ", " .. detail .. ")")
 end
