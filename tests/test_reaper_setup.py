@@ -1,13 +1,16 @@
 import io
 import sys
 import tarfile
+from pathlib import Path
 
 import pytest
 
 from tnm_vofx.reaper_setup import (
     PythonRuntime,
     ReaperSetupError,
+    check_setup,
     configure_reaper,
+    find_registered_action,
     install_bundled_runtime,
     register_lua_action,
 )
@@ -161,3 +164,77 @@ def test_configure_reaper_writes_all_config(tmp_path):
 def test_configure_reaper_rejects_non_reaper_folder(tmp_path):
     with pytest.raises(ReaperSetupError):
         configure_reaper(tmp_path, PythonRuntime(tmp_path / "lib", tmp_path / "a.py"))
+
+
+# --- paths with spaces (macOS ~/Library/Application Support) ----------------
+
+def test_path_with_spaces_is_quoted(tmp_path):
+    folder = tmp_path / "Application Support" / "tnm-vofx"
+    folder.mkdir(parents=True)
+    script = folder / "activate_reapy_server.py"
+    script.write_text("#", encoding="utf-8")
+
+    (tmp_path / "REAPER").mkdir()
+    action_id = register_lua_action(tmp_path / "REAPER", script)
+
+    line = (tmp_path / "REAPER" / "reaper-kb.ini").read_text(encoding="utf-8").strip()
+    assert line.endswith(f'"{script.resolve()}"')
+    assert find_registered_action(tmp_path / "REAPER", script) == action_id
+
+
+def test_script_inside_scripts_folder_is_registered_relative(tmp_path):
+    resource = tmp_path / "REAPER"
+    script = resource / "Scripts" / "tnm-vofx" / "tnm_trigger_region_tool.lua"
+    script.parent.mkdir(parents=True)
+    script.write_text("--", encoding="utf-8")
+
+    register_lua_action(resource, script)
+
+    line = (resource / "reaper-kb.ini").read_text(encoding="utf-8").strip()
+    assert line.split(" ")[-1] == str(Path("tnm-vofx") / "tnm_trigger_region_tool.lua")
+
+
+def test_old_unquoted_entry_is_repaired_keeping_action_id(tmp_path):
+    resource = tmp_path / "REAPER"
+    resource.mkdir()
+    folder = tmp_path / "Application Support"
+    folder.mkdir()
+    script = folder / "activate_reapy_server.py"
+    script.write_text("#", encoding="utf-8")
+    kb = resource / "reaper-kb.ini"
+    kb.write_text(
+        'KEY 1 2 3 0\n'
+        f'SCR 4 0 RSoldcode "Custom: activate_reapy_server.py" {script.resolve()}\n',
+        encoding="utf-8",
+    )
+
+    action_id = register_lua_action(resource, script)
+
+    assert action_id == '"_RSoldcode"'
+    lines = kb.read_text(encoding="utf-8").splitlines()
+    assert lines == [
+        "KEY 1 2 3 0",
+        f'SCR 4 0 RSoldcode "Custom: activate_reapy_server.py" "{script.resolve()}"',
+    ]
+
+
+def test_check_setup_reports_configured_install(tmp_path):
+    resource = tmp_path / "REAPER"
+    resource.mkdir()
+    (resource / "reaper.ini").write_text("[reaper]\ncsurf_cnt=0\n", encoding="utf-8")
+    lib = tmp_path / "rt" / "lib" / "libpython3.12.dylib"
+    lib.parent.mkdir(parents=True)
+    lib.write_bytes(b"x")
+    activate = tmp_path / "rt" / "activate_reapy_server.py"
+    activate.write_text("#", encoding="utf-8")
+
+    before = {i.label: i.ok for i in check_setup(resource, reaper_running=False, connected=False)}
+    assert before["tnm_trigger_region_tool action"] is False
+
+    configure_reaper(resource, PythonRuntime(lib, activate))
+    after = {i.label: i.ok for i in check_setup(resource, reaper_running=False, connected=False)}
+    assert after["Python enabled in Reaper"] is True
+    assert after["reapy web interface"] is True
+    assert after["reapy bridge action"] is True
+    assert after["tnm_trigger_region_tool action"] is True
+    assert after["Reaper running"] is None

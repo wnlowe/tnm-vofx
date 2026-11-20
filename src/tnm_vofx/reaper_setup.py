@@ -28,12 +28,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import random
 import re
 import shutil
 import string
 import sys
 import tarfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -95,12 +97,63 @@ def _new_reascript_code(existing_content: str) -> str:
             return code
 
 
+# reaper-kb.ini script line: SCR <flags> <section> <code> <description> <path>.
+# Reaper tokenizes on whitespace with "..." quoting, so a path containing spaces
+# (anything under macOS's ~/Library/Application Support) must be quoted, or
+# Reaper reads only up to the first space and silently drops the action.
+_SCR_LINE = re.compile(r'^SCR (\d+) (\d+) (\S+) ("[^"]*"|\S+) (.+?)\s*$')
+
+
+def _scripts_dir(resource_path: str | Path) -> Path:
+    return (Path(resource_path) / "Scripts").resolve()
+
+
+def _kb_path_token(resource_path: str | Path, script_path: Path) -> str:
+    """How script_path should appear in reaper-kb.ini: relative to Scripts/ if
+    inside it (as Reaper itself writes it), quoted if it contains whitespace."""
+    try:
+        text = str(script_path.relative_to(_scripts_dir(resource_path)))
+    except ValueError:
+        text = str(script_path)
+    return f'"{text}"' if re.search(r"\s", text) else text
+
+
+def _kb_line_path(resource_path: str | Path, raw: str) -> Path:
+    """Resolve the path part of an SCR line. Also accepts our own older,
+    unquoted entries (the raw remainder of the line is the whole path)."""
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'`":
+        raw = raw[1:-1]
+    path = Path(raw)
+    if not path.is_absolute():
+        path = _scripts_dir(resource_path) / path
+    return path
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def find_registered_action(resource_path: str | Path, script_path: str | Path) -> str | None:
+    """Action id of script_path in reaper-kb.ini, or None if it isn't registered."""
+    ini_file = Path(resource_path) / "reaper-kb.ini"
+    if not ini_file.is_file():
+        return None
+    script_path = Path(script_path).resolve()
+    for line in ini_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = _SCR_LINE.match(line)
+        if m and _same_path(_kb_line_path(resource_path, m.group(5)), script_path):
+            return f'"_{m.group(3).lstrip("_")}"'
+    return None
+
+
 def register_lua_action(resource_path: str | Path, script_path: str | Path) -> str:
     """Add a ReaScript (Lua or Python) to Reaper's Actions list by editing reaper-kb.ini.
 
     Idempotent: if script_path is already registered, returns its existing
-    action id instead of adding a duplicate entry (same behavior as reapy's
-    own add_reascript).
+    action id instead of adding a duplicate entry. An existing entry in a format
+    Reaper can't read (an unquoted path with spaces, as earlier versions of this
+    function wrote) is rewritten in place, keeping its action id so any
+    shortcut bound to it survives.
 
     Parameters
     ----------
@@ -119,26 +172,41 @@ def register_lua_action(resource_path: str | Path, script_path: str | Path) -> s
     ini_file = Path(resource_path) / "reaper-kb.ini"
     ini_file.touch(exist_ok=True)
     content = ini_file.read_text(encoding="utf-8")
+    lines = content.splitlines()
+    path_token = _kb_path_token(resource_path, script_path)
 
-    for line in re.findall(r"^SCR 4 0 .*", content, re.MULTILINE):
-        if line.split(" ")[-1] == str(script_path):
-            return '"_{}"'.format(line.split(" ")[3].strip('_'))
+    def line_for(flags: str, section: str, code: str, description: str) -> str:
+        return f"SCR {flags} {section} {code} {description} {path_token}"
 
+    for i, line in enumerate(lines):
+        m = _SCR_LINE.match(line)
+        if not (m and _same_path(_kb_line_path(resource_path, m.group(5)), script_path)):
+            continue
+        code = m.group(3)
+        if m.group(5) == path_token:
+            return f'"_{code.lstrip("_")}"'
+        lines[i] = line_for(m.group(1), m.group(2), code, m.group(4))
+        _backup_kb_ini(ini_file)
+        ini_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return f'"_{code.lstrip("_")}"'
+
+    _backup_kb_ini(ini_file)
+    code = _new_reascript_code(content)
+    with ini_file.open("a", encoding="utf-8") as f:
+        if content and not content.endswith("\n"):
+            f.write("\n")
+        f.write(line_for("4", "0", code, f'"Custom: {script_path.name}"') + "\n")
+
+    return f'"_{code}"'
+
+
+def _backup_kb_ini(ini_file: Path) -> None:
     # Mirror reapy's own Config class: back up the pristine, never-touched-by-us
     # state once, and the immediate pre-write state every time, before editing.
     before_backup = ini_file.with_name(ini_file.name + ".before-tnm-vofx.bak")
     if not before_backup.exists():
         shutil.copy(ini_file, before_backup)
     shutil.copy(ini_file, ini_file.with_name(ini_file.name + ".bak"))
-
-    code = _new_reascript_code(content)
-    new_line = f'SCR 4 0 {code} "Custom: {script_path.name}" {script_path}'
-    with ini_file.open("a", encoding="utf-8") as f:
-        if content and not content.endswith("\n"):
-            f.write("\n")
-        f.write(new_line + "\n")
-
-    return f'"_{code}"'
 
 
 def _sha256(path: Path) -> str:
@@ -233,21 +301,30 @@ def _install_trigger_script(resource_path: Path) -> Path:
     return dest
 
 
-def configure_reaper(resource_path: str | Path, runtime: PythonRuntime | None = None) -> SetupResult:
+def configure_reaper(
+    resource_path: str | Path,
+    runtime: PythonRuntime | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> SetupResult:
     """Do the whole one-time setup against a Reaper resource folder. Safe to re-run.
 
     Reaper should be closed: it rewrites reaper.ini on exit, which would undo
-    these edits.
+    these edits. `progress` receives a line of text per completed step.
     """
     from reapy.config.config import Config, add_web_interface, set_ext_state
 
+    report = progress or (lambda _msg: None)
     resource_path = Path(resource_path)
     if not (resource_path / "reaper.ini").is_file():
         raise ReaperSetupError(
             f"{resource_path} doesn't look like a Reaper resource folder (no reaper.ini). "
             "Launch Reaper once first, or choose the right folder."
         )
-    runtime = runtime or current_python_runtime()
+    if runtime is None:
+        if IS_FROZEN:
+            report("Installing the Python runtime for Reaper (first time takes a few seconds)...")
+        runtime = current_python_runtime()
+    report(f"Python for Reaper: {runtime.shared_library}")
 
     # Same edits as reapy.config.enable_python, but with our chosen library
     # rather than whatever Python happens to be running this code.
@@ -256,10 +333,77 @@ def configure_reaper(resource_path: str | Path, runtime: PythonRuntime | None = 
     config["reaper"]["pythonlibpath64"] = str(runtime.shared_library.parent)
     config["reaper"]["pythonlibdll64"] = runtime.shared_library.name
     config.write()
+    report("Enabled Python in reaper.ini")
 
     add_web_interface(str(resource_path))
+    report(f"Added reapy's web interface (port {REAPY_WEB_PORT})")
+
     reapy_action = register_lua_action(resource_path, runtime.activate_script)
     set_ext_state("reapy", "activate_reapy_server", reapy_action, str(resource_path))
+    report(f"Registered reapy bridge action {reapy_action}: {runtime.activate_script}")
 
-    trigger_action = register_lua_action(resource_path, _install_trigger_script(resource_path))
+    trigger_script = _install_trigger_script(resource_path)
+    trigger_action = register_lua_action(resource_path, trigger_script)
+    report(f"Registered trigger action {trigger_action}: {trigger_script}")
     return SetupResult(resource_path, runtime.shared_library, trigger_action)
+
+
+REAPY_WEB_PORT = 2307  # reapy.config.WEB_INTERFACE_PORT
+
+
+@dataclass(frozen=True)
+class CheckItem:
+    ok: bool | None  # None = not applicable yet (e.g. Reaper isn't running)
+    label: str
+    detail: str = ""
+
+
+def _registered_script(resource_path: Path, filename: str) -> Path | None:
+    """Path of the registered script with this filename in reaper-kb.ini, if any."""
+    ini_file = resource_path / "reaper-kb.ini"
+    if not ini_file.is_file():
+        return None
+    for line in ini_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = _SCR_LINE.match(line)
+        if m:
+            path = _kb_line_path(resource_path, m.group(5))
+            if path.name == filename:
+                return path
+    return None
+
+
+def check_setup(resource_path: str | Path, reaper_running: bool, connected: bool) -> list[CheckItem]:
+    """Read Reaper's config back and report what's in place, for the setup window."""
+    from reapy.config.config import Config, web_interface_exists
+
+    resource_path = Path(resource_path)
+    items: list[CheckItem] = []
+    ini = resource_path / "reaper.ini"
+    if not ini.is_file():
+        return [CheckItem(False, "Reaper settings folder", f"No reaper.ini in {resource_path}")]
+
+    config = Config(str(ini))
+    section = config["reaper"] if config.has_section("reaper") else {}
+    lib = Path(section.get("pythonlibpath64", "")) / section.get("pythonlibdll64", "")
+    python_ok = section.get("reascript") == "1" and lib.is_file()
+    items.append(CheckItem(python_ok, "Python enabled in Reaper", str(lib) if python_ok else f"Library not found: {lib}"))
+    items.append(CheckItem(web_interface_exists(str(resource_path), REAPY_WEB_PORT), "reapy web interface"))
+
+    for label, filename in (
+        ("reapy bridge action", "activate_reapy_server.py"),
+        ("tnm_trigger_region_tool action", TRIGGER_LUA_SCRIPT.name),
+    ):
+        path = _registered_script(resource_path, filename)
+        if path is None:
+            items.append(CheckItem(False, label, "Not in reaper-kb.ini"))
+        elif not path.is_file():
+            items.append(CheckItem(False, label, f"Registered, but the file is missing: {path}"))
+        else:
+            items.append(CheckItem(True, label, str(path)))
+
+    items.append(CheckItem(reaper_running or None, "Reaper running", "" if reaper_running else "Start Reaper to finish"))
+    items.append(
+        CheckItem(connected if reaper_running else None, "tnm-vofx connected to Reaper",
+                  "" if connected or not reaper_running else "Reaper is running but reapy can't reach it")
+    )
+    return items

@@ -11,8 +11,9 @@ import sys
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from tnm_vofx.config.logging_setup import configure_logging
+from tnm_vofx.gui_focus import install_foreground_on_show
 from tnm_vofx.ptrpp.gui.converter_window import ConverterWindow
-from tnm_vofx.reaper_setup_flow import run_reaper_setup
+from tnm_vofx.reaper_setup_flow import ReaperSetupWindow
 from tnm_vofx.region_tool.bridge import TriggerBridge
 from tnm_vofx.region_tool.gui.floating_dialog import FloatingDialog
 from tnm_vofx.region_tool.gui.ingestion_dialog import IngestionDialog
@@ -39,6 +40,7 @@ class TrayApp:
 
         self.server_handle = start_server(self.bridge)
         self._converter_window: ConverterWindow | None = None
+        self._setup_window: ReaperSetupWindow | None = None
 
     def _build_menu(self) -> None:
         menu = QMenu()
@@ -49,7 +51,7 @@ class TrayApp:
         menu.addAction("Configure Spreadsheet...", self.open_ingestion_dialog)
         menu.addAction("Pro Tools -> Reaper Converter...", self.open_converter_window)
         menu.addSeparator()
-        menu.addAction("Set up Reaper...", run_reaper_setup)
+        menu.addAction("Set up Reaper...", self.open_reaper_setup)
         menu.addSeparator()
         menu.addAction("Quit", self.quit)
 
@@ -71,6 +73,13 @@ class TrayApp:
         self._converter_window.raise_()
         self._converter_window.activateWindow()
 
+    def open_reaper_setup(self) -> None:
+        if self._setup_window is None:
+            self._setup_window = ReaperSetupWindow()
+        self._setup_window.show()
+        self._setup_window.raise_()
+        self._setup_window.activateWindow()
+
     def quit(self) -> None:
         self.server_handle.stop()
         self.app.quit()
@@ -82,6 +91,7 @@ def main() -> None:
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
+    install_foreground_on_show(app)  # tray/trigger-opened windows otherwise open behind other apps
     app.setWindowIcon(app_icon())  # taskbar/title-bar icon for every window, not just the tray
 
     load_bundled_fonts()
