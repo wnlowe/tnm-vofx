@@ -113,12 +113,8 @@ class FloatingDialog(QDialog):
 
         self._set_inputs_enabled(True)
         self.status_label.setText("")
-        self.character_field.set_candidates(
-            spreadsheet.unique_values(self._sheet, self._settings.character_col)
-        )
-        self.category_field.set_candidates(
-            spreadsheet.unique_values(self._sheet, self._settings.category_col)
-        )
+        self.character_field.set_candidates(spreadsheet.unique_values(self._sheet, self._settings.character_col))
+        self.category_field.set_candidates(spreadsheet.unique_values(self._sheet, self._settings.category_col))
         self.character_field.set_value(self._settings.last_character)
         self.category_field.set_value("")
 
@@ -178,19 +174,32 @@ class FloatingDialog(QDialog):
             QMessageBox.critical(self, "Name Regions", f"Failed to create regions: {exc}")
             return
 
-        if not result.regions:
+        if not result.selected:
             QMessageBox.information(self, "Name Regions", "No unmuted items are selected, so no regions were created.")
             return
 
         self._settings.last_character = character
         save_project_settings(self._project, self._settings)
 
-        message = f"Created {len(result.regions)} region(s)."
-        if result.missing:
+        if result.regions:
+            message = f"Created {len(result.regions)} region(s)."
+        else:
+            message = "No regions were created."
+        if result.already_named_items:
             message += (
-                f"\n{result.missing} had no DLG ID left in the spreadsheet and were named "
-                f"MISSING_1 to MISSING_{result.missing}."
+                f"\n{result.already_named_items} selected item(s) already had a region for this category "
+                "and were skipped."
             )
+        if result.ids_in_session:
+            shown = ", ".join(result.ids_in_session[:20])
+            more = len(result.ids_in_session) - 20
+            if more > 0:
+                shown += f" and {more} more"
+            message += f"\nSkipped (already in the session): {shown}"
+        if result.missing:
+            last = result.first_missing + result.missing - 1
+            names = f"MISSING_{last}" if result.missing == 1 else f"MISSING_{result.first_missing} to MISSING_{last}"
+            message += f"\n{result.missing} had no DLG ID left in the spreadsheet and were named {names}."
         if result.unused_dlgids:
             message += f"\n{result.unused_dlgids} DLG ID(s) for this Character and Category weren't used."
         QMessageBox.information(self, "Name Regions", message)

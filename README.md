@@ -69,6 +69,12 @@ clip's start point inside its file comes from the timestamp Pro Tools writes
 into recorded WAVs; a clip whose file isn't found is placed as an empty item
 named `MISSING: <clip name>`.
 
+The audio the session uses is copied into a `Media` folder next to the new .rpp,
+and the project refers to it there (relative paths), so the folder is
+self-contained like a project Reaper creates. Originals aren't changed. Files
+already in `Media` with the same name and size are reused; a different file
+with the same name is kept and the new one is copied as `<name>_2.wav`.
+
 `--template` (optional) is a Reaper project to start from: its settings, tracks
 and markers are kept, and the converted tracks and markers are added after them.
 

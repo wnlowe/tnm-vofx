@@ -6,6 +6,7 @@ from pathlib import Path
 import typer
 
 from tnm_vofx.ptrpp.audio_resolver import AudioResolver
+from tnm_vofx.ptrpp.media_copy import copy_media, plan_media_copy
 from tnm_vofx.ptrpp.pt_parser import parse_session_info_text
 from tnm_vofx.ptrpp.rpp_writer import write_rpp
 from tnm_vofx.ptrpp.source_offsets import assign_source_offsets
@@ -30,9 +31,20 @@ def convert(
 
     resolver = AudioResolver(audio_dir, rpp_dir=out_rpp.parent)
     report = assign_source_offsets(session, resolver.find)
-    write_rpp(session, out_rpp, template_path=template, resolve_audio=resolver.resolve)
+
+    plan = plan_media_copy(session, resolver.find, out_rpp)
+    current = [""]
+
+    def show_progress(done: int, total: int, name: str) -> None:
+        if name != current[0]:
+            current[0] = name
+            typer.echo(f"Copying {name} ({done * 100 // max(total, 1)}%)")
+
+    copy_media(plan, show_progress)
+    write_rpp(session, out_rpp, template_path=template, resolve_audio=plan.resolve)
 
     typer.echo(f"Wrote {out_rpp} ({len(session.tracks)} tracks, {len(session.markers)} markers)")
+    typer.echo(f"Audio is in {plan.media_dir} ({len(plan.copies)} file(s) copied, {plan.reused} already there)")
     if report.missing_files:
         typer.secho(
             f"{len(report.missing_files)} audio file(s) not found; {len(report.missing_clips)} clip(s) "

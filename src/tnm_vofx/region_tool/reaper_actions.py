@@ -15,11 +15,21 @@ The second form applies when the category contains a "folder word" (any
 capitalization) from the machine-wide list in Configure Spreadsheet -- by
 default just "Mantle". If several listed words appear, the first one in the
 list wins.
+
+Regions already in the project are respected, so running the tool again (or on
+more items later) never repeats a name:
+
+- A DLG ID that already ends a region's name (DLG IDs are unique) is skipped;
+  the items take the next unused IDs.
+- MISSING_n continues after the highest MISSING_n already used with the same
+  prefix.
+- An item already covered by a region with the same prefix is skipped: it
+  doesn't get a second region.
 """
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 logger = logging.getLogger("tnm_vofx.region_tool.reaper_actions")
 
@@ -27,10 +37,47 @@ _SEPARATOR = r"[_\-\s]"
 DEFAULT_FOLDER_WORDS = ("Mantle",)
 
 
+# Region edges round-trip through Reaper as doubles; treat edges this close as equal.
+_EDGE_TOLERANCE = 0.001
+
+
 @dataclass
 class RegionAssignment:
     item: object
     name: str
+
+
+@dataclass(frozen=True)
+class ExistingRegion:
+    start: float
+    end: float
+    name: str
+
+    @property
+    def folder(self) -> str:
+        """Everything before the last "/", lowercased: "Mantle/HeavyExit/DLG_1" -> "mantle/heavyexit"."""
+        return self.name.rpartition("/")[0].strip().lower()
+
+    @property
+    def tail(self) -> str:
+        """The last part of the name, lowercased: the DLG ID or MISSING_n."""
+        return self.name.rpartition("/")[2].strip().lower()
+
+
+def read_existing_regions(project) -> list[ExistingRegion]:
+    """All regions in the live project (start, end, name), read in one batch."""
+    import reapy
+    from reapy import reascript_api as RPR
+
+    regions = []
+    with reapy.inside_reaper():
+        for index in range(project.n_regions + project.n_markers):
+            # (retval, proj, idx, isrgn, pos, rgnend, name, number)
+            info = RPR.EnumProjectMarkers2(project.id, index, 0, 0, 0, 0, 0)
+            if info[3]:
+                name = info[6].decode("utf-8", "replace") if isinstance(info[6], bytes) else str(info[6] or "")
+                regions.append(ExistingRegion(float(info[4]), float(info[5]), name))
+    return regions
 
 
 def category_prefix(category: str, folder_words=DEFAULT_FOLDER_WORDS) -> str:
@@ -71,15 +118,42 @@ def _remove_word(pattern: re.Pattern, category: str) -> str:
 
 
 def region_names(
-    category: str, dlgids: list[str], count: int, folder_words=DEFAULT_FOLDER_WORDS
+    category: str, dlgids: list[str], count: int, folder_words=DEFAULT_FOLDER_WORDS, first_missing: int = 1
 ) -> list[str]:
-    """Names for `count` regions: DLG IDs while they last, then MISSING_1, MISSING_2, ..."""
+    """Names for `count` regions: DLG IDs while they last, then MISSING_<first_missing>, ..."""
     prefix = category_prefix(category, folder_words)
     names = []
     for index in range(count):
-        tail = dlgids[index] if index < len(dlgids) else f"MISSING_{index - len(dlgids) + 1}"
+        tail = dlgids[index] if index < len(dlgids) else f"MISSING_{index - len(dlgids) + first_missing}"
         names.append(f"{prefix}/{tail}")
     return names
+
+
+def ids_already_used(dlgids: list[str], existing: list[ExistingRegion]) -> list[str]:
+    """The DLG IDs that already end a region's name (any capitalization), in sheet order."""
+    used = {region.tail for region in existing}
+    return [dlgid for dlgid in dlgids if dlgid.strip().lower() in used]
+
+
+def next_missing_number(prefix: str, existing: list[ExistingRegion]) -> int:
+    """1 + the highest MISSING_n already used under this prefix (1 if none)."""
+    folder = prefix.strip().lower()
+    numbers = [
+        int(match.group(1))
+        for region in existing
+        if region.folder == folder and (match := re.fullmatch(r"missing_(\d+)", region.tail))
+    ]
+    return max(numbers, default=0) + 1
+
+
+def is_already_named(item, prefix: str, existing: list[ExistingRegion]) -> bool:
+    """True if a region with this prefix already covers the whole item."""
+    folder = prefix.strip().lower()
+    start, end = item.position, item.position + item.length
+    return any(
+        region.folder == folder and region.start <= start + _EDGE_TOLERANCE and region.end >= end - _EDGE_TOLERANCE
+        for region in existing
+    )
 
 
 def get_unmuted_selected_items_sorted(project) -> list:
@@ -126,19 +200,44 @@ class NamingResult:
     named_from_sheet: int  # regions that got a DLG ID
     missing: int  # regions named MISSING_n
     unused_dlgids: int  # DLG IDs left over (more IDs than items)
+    selected: int = 0  # unmuted selected items
+    already_named_items: int = 0  # items skipped: a region with this prefix already covers them
+    ids_in_session: list[str] = field(default_factory=list)  # DLG IDs skipped: already a region's name
+    first_missing: int = 1  # number of the first new MISSING_n
 
 
 def run_region_naming(
-    project, category: str, dlgids_in_spreadsheet_order: list[str], folder_words=DEFAULT_FOLDER_WORDS
+    project,
+    category: str,
+    dlgids_in_spreadsheet_order: list[str],
+    folder_words=DEFAULT_FOLDER_WORDS,
+    existing_regions: list[ExistingRegion] | None = None,
 ) -> NamingResult:
-    """Full pipeline: selected unmuted items -> chronological -> named -> regions."""
-    items = get_unmuted_selected_items_sorted(project)
-    assignments = assign_names(items, category, dlgids_in_spreadsheet_order, folder_words)
-    regions = create_regions(project, assignments)
-    named = min(len(items), len(dlgids_in_spreadsheet_order))
+    """Full pipeline: selected unmuted items -> chronological -> named -> regions.
+
+    existing_regions defaults to the project's own regions (read from Reaper).
+    """
+    if existing_regions is None:
+        existing_regions = read_existing_regions(project)
+    prefix = category_prefix(category, folder_words)
+
+    selected = get_unmuted_selected_items_sorted(project)
+    items = [item for item in selected if not is_already_named(item, prefix, existing_regions)]
+    in_session = ids_already_used(dlgids_in_spreadsheet_order, existing_regions)
+    in_session_keys = {dlgid.strip().lower() for dlgid in in_session}
+    available = [dlgid for dlgid in dlgids_in_spreadsheet_order if dlgid.strip().lower() not in in_session_keys]
+    first_missing = next_missing_number(prefix, existing_regions)
+
+    names = region_names(category, available, len(items), folder_words, first_missing)
+    regions = create_regions(project, [RegionAssignment(item, name) for item, name in zip(items, names)])
+    named = min(len(items), len(available))
     return NamingResult(
         regions=regions,
         named_from_sheet=named,
         missing=len(items) - named,
-        unused_dlgids=len(dlgids_in_spreadsheet_order) - named,
+        unused_dlgids=len(available) - named,
+        selected=len(selected),
+        already_named_items=len(selected) - len(items),
+        ids_in_session=in_session,
+        first_missing=first_missing,
     )

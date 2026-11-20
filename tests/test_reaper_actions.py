@@ -136,7 +136,7 @@ def test_every_unmuted_item_gets_a_region_even_without_ids():
     muted = FakeItem(position=0.5, length=1.0, muted=True, track_index=0)
     project = FakeProject([*items, muted])
 
-    result = run_region_naming(project, "HeavyMantleExit", ["DLG_1"])
+    result = run_region_naming(project, "HeavyMantleExit", ["DLG_1"], existing_regions=[])
 
     assert [(r.start, r.name) for r in result.regions] == [
         (1.0, "Mantle/HeavyExit/DLG_1"),
@@ -148,11 +148,11 @@ def test_every_unmuted_item_gets_a_region_even_without_ids():
 
 def test_run_reports_unused_ids():
     project = FakeProject([FakeItem(position=1.0, length=2.0, muted=False, track_index=0)])
-    result = run_region_naming(project, "LightAttack", ["A", "B", "C"])
+    result = run_region_naming(project, "LightAttack", ["A", "B", "C"], existing_regions=[])
     assert [r.name for r in result.regions] == ["LightAttack/A"]
     assert (result.named_from_sheet, result.missing, result.unused_dlgids) == (1, 0, 2)
 
 
 def test_nothing_selected_creates_nothing():
-    result = run_region_naming(FakeProject([]), "LightAttack", ["A"])
+    result = run_region_naming(FakeProject([]), "LightAttack", ["A"], existing_regions=[])
     assert result.regions == [] and result.missing == 0
