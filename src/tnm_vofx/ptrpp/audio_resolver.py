@@ -21,8 +21,12 @@ class AudioResolver:
                 if path.is_file():
                     self._index.setdefault(path.name.lower(), path)
 
+    def find(self, filename: str) -> Path | None:
+        """The file on disk for a PT filename, or None (doesn't record it as unresolved)."""
+        return self._index.get(Path(filename).name.lower())
+
     def resolve(self, filename: str) -> str:
-        match = self._index.get(Path(filename).name.lower())
+        match = self.find(filename)
         if match is None:
             self.unresolved.append(filename)
             logger.warning("Could not resolve source file: %s", filename)

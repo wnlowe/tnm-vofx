@@ -57,29 +57,27 @@ per Reaper project) and **Pro Tools -> Reaper Converter...**.
 ## PT -> RPP conversion (headless)
 
 ```
-uv run tnm-vofx-ptrpp SESSION_INFO.txt OUT.rpp --audio-dir ./audio --template ./template.rpp
+uv run tnm-vofx-ptrpp SESSION_INFO.txt OUT.rpp --audio-dir ./audio [--template ./start.rpp]
 ```
 
 `SESSION_INFO.txt` is Pro Tools' **File > Export > Session Info as Text** export
-(include File List, Clips List, and Markers).
+(include File List, Clips List, and Markers). Set **Time Format** to **Samples**
+for exact clip edges; Timecode also works but rounds edges to the nearest frame.
 
-`--template` should be a `.rpp` file **you saved from your own Reaper build**,
-containing at least one track with one audio item and one marker. The converter
-clones that real structure per PT clip/marker rather than hand-authoring Reaper's
-chunk format. Without `--template`, a bundled fallback is used -- it has **not**
-been verified against a real Reaper save and should only be used to sanity-check
-the pipeline, not for production conversions.
+`--audio-dir` (required) is the folder holding the session's audio files. Each
+clip's start point inside its file comes from the timestamp Pro Tools writes
+into recorded WAVs; a clip whose file isn't found is placed as an empty item
+named `MISSING: <clip name>`.
+
+`--template` (optional) is a Reaper project to start from: its settings, tracks
+and markers are kept, and the converted tracks and markers are added after them.
 
 ## Status / what's unverified
 
-- `pt_parser.py` is built from documented/community-known structure of the PT
-  text export and tested only against a hand-authored synthetic fixture
-  (`tests/fixtures/sample_session_info_SYNTHETIC.txt`) -- **not yet validated
-  against a real Pro Tools export.** Expect to adjust column-name aliases
-  and/or the section-detection logic once a real sample is available.
-- `DEFAULT_TEMPLATE` in `rpp_writer.py` is a best-effort fallback, not verified
-  against a real Reaper save. Always pass `--template` with your own `.rpp` for
-  anything beyond a smoke test.
+- `pt_parser.py` is tested against a trimmed, anonymized real Pro Tools export
+  (`tests/fixtures/real_session_info_ANON_spaces.txt`) as well as a synthetic one.
+- Converted projects haven't yet been opened in a real Reaper to confirm the
+  written tracks, items and markers load as expected.
 - `region_tool/*` (the live Reaper region-naming tool) has been verified against
   reapy 0.10.0's actual installed API (not just its docs) and the Lua-trigger ->
   FastAPI -> Qt-dialog plumbing has been smoke-tested end-to-end offscreen, but

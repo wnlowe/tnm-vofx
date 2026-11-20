@@ -21,6 +21,10 @@ class PTClip:
     source_filename: str
     source_offset_seconds: float = 0.0
     track_name: str = ""
+    muted: bool = False
+    # Set by source_offsets.assign_source_offsets when the file can't be found:
+    # the writer then emits an empty item named "MISSING: <name>".
+    source_missing: bool = False
 
 
 @dataclass
@@ -34,6 +38,7 @@ class PTMarker:
 class PTTrack:
     name: str
     clips: list[PTClip] = field(default_factory=list)
+    muted: bool = False
 
 
 @dataclass

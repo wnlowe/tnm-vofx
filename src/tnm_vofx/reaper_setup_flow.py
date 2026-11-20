@@ -29,7 +29,7 @@ from tnm_vofx.reaper_setup import (
     default_resource_path,
     is_reaper_running,
 )
-from tnm_vofx.region_tool.reaper_client import is_connected
+from tnm_vofx.region_tool.reaper_client import connection_problem
 
 logger = logging.getLogger("tnm_vofx.reaper_setup_flow")
 
@@ -131,8 +131,9 @@ class ReaperSetupWindow(QDialog):
         running = is_reaper_running()
         # The connection check talks to Reaper and can take a moment, so it
         # only runs when asked for (Check Status), not on every refresh.
-        connected = running and check_connection and is_connected()
-        items = check_setup(self._resource_path, running, connected)
+        problem = connection_problem() if running and check_connection else None
+        connected = running and check_connection and problem is None
+        items = check_setup(self._resource_path, running, connected, problem)
         if running and not check_connection:
             items = [i for i in items if i.label != "tnm-vofx connected to Reaper"]
         rows = []

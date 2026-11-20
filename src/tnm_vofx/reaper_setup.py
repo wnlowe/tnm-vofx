@@ -248,7 +248,105 @@ def install_bundled_runtime(tarball: Path, dest_parent: Path) -> PythonRuntime:
             raise ReaperSetupError(f"Runtime archive didn't contain a top-level '{RUNTIME_DIRNAME}' folder.")
         marker.write_text(json.dumps({"sha256": tarball_hash}), encoding="utf-8")
 
+    patch_bundled_reapy(runtime_dir)  # every time: also fixes runtimes installed by older versions
     return _locate_runtime(runtime_dir)
+
+
+# reapy's bridge server binds every network interface and executes any
+# module.function a client names, unauthenticated -- i.e. anyone on the
+# network could run code on this machine while Reaper is open. The app only
+# ever connects from the same machine, so the bundled copy is patched to
+# listen on loopback only.
+_BRIDGE_BIND_ANY = 'self.bind(("0.0.0.0", port))'
+_BRIDGE_BIND_LOCAL = 'self.bind(("127.0.0.1", port))'
+
+
+def _bridge_server_file(runtime_dir: Path) -> Path | None:
+    return next(iter(runtime_dir.glob("**/site-packages/reapy/tools/network/server.py")), None)
+
+
+def make_bridge_local_only(runtime_dir: Path) -> None:
+    """Patch the bundled reapy bridge to accept connections from this computer only. Idempotent."""
+    server_file = _bridge_server_file(runtime_dir)
+    if server_file is None:
+        raise ReaperSetupError(f"reapy's bridge server isn't in the bundled runtime at {runtime_dir}.")
+    text = server_file.read_text(encoding="utf-8")
+    if _BRIDGE_BIND_LOCAL in text:
+        return
+    if _BRIDGE_BIND_ANY not in text:
+        raise ReaperSetupError(
+            f"Couldn't make reapy's bridge local-only: {server_file} doesn't contain the expected code."
+        )
+    server_file.write_text(text.replace(_BRIDGE_BIND_ANY, _BRIDGE_BIND_LOCAL), encoding="utf-8")
+
+
+# reapy's bridge always uses port 2306. If something else on this computer
+# already holds it, the bridge can't start. Patched to use 2306 when it's free
+# on this computer, else any free port; reapy already publishes the port it
+# uses in Reaper's ext state, which is where the app reads it from.
+_BRIDGE_PORT_FIXED = '''def get_new_reapy_server():
+    server_port = reapy.config.REAPY_SERVER_PORT
+'''
+_BRIDGE_PORT_DYNAMIC = '''def _tnm_vofx_free_port(preferred):
+    # Added by tnm-vofx: the preferred port if it's free on this computer, else any free one.
+    import socket
+
+    for port in (preferred, 0):
+        probe = socket.socket()
+        try:
+            probe.bind(("127.0.0.1", port))
+            return probe.getsockname()[1]
+        except OSError:
+            continue
+        finally:
+            probe.close()
+    return preferred
+
+
+def get_new_reapy_server():
+    server_port = _tnm_vofx_free_port(reapy.config.REAPY_SERVER_PORT)
+'''
+
+
+def make_bridge_port_dynamic(runtime_dir: Path) -> None:
+    """Patch the bundled reapy bridge to pick a free port on this computer. Idempotent."""
+    script = next(iter(runtime_dir.glob("**/site-packages/reapy/reascripts/activate_reapy_server.py")), None)
+    if script is None:
+        raise ReaperSetupError(f"reapy's bridge script isn't in the bundled runtime at {runtime_dir}.")
+    text = script.read_text(encoding="utf-8")
+    if "_tnm_vofx_free_port" in text:
+        return
+    if _BRIDGE_PORT_FIXED not in text:
+        raise ReaperSetupError(
+            f"Couldn't make reapy's bridge port dynamic: {script} doesn't contain the expected code."
+        )
+    script.write_text(text.replace(_BRIDGE_PORT_FIXED, _BRIDGE_PORT_DYNAMIC), encoding="utf-8")
+
+
+def patch_bundled_reapy(runtime_dir: Path) -> None:
+    """All changes the app makes to its bundled reapy: local-only bridge, free port."""
+    make_bridge_local_only(runtime_dir)
+    make_bridge_port_dynamic(runtime_dir)
+
+
+def bridge_is_local_only(activate_script: Path) -> bool | None:
+    """Whether the reapy install that owns this activate script listens on loopback only (None: can't tell)."""
+    reapy_dir = activate_script.resolve().parent.parent  # .../reapy/reascripts/activate_reapy_server.py
+    server_file = reapy_dir / "tools" / "network" / "server.py"
+    if not server_file.is_file():
+        return None
+    text = server_file.read_text(encoding="utf-8", errors="replace")
+    if _BRIDGE_BIND_LOCAL in text:
+        return True
+    return False if _BRIDGE_BIND_ANY in text else None
+
+
+def secure_installed_runtime() -> None:
+    """At app startup: patch an already-installed bundled runtime (from an older app version) in place,
+    so users don't have to re-run setup. Takes effect the next time Reaper starts."""
+    runtime_dir = app_data_dir() / RUNTIME_DIRNAME
+    if IS_FROZEN and runtime_dir.is_dir():
+        patch_bundled_reapy(runtime_dir)
 
 
 def _locate_runtime(runtime_dir: Path) -> PythonRuntime:
@@ -372,7 +470,9 @@ def _registered_script(resource_path: Path, filename: str) -> Path | None:
     return None
 
 
-def check_setup(resource_path: str | Path, reaper_running: bool, connected: bool) -> list[CheckItem]:
+def check_setup(
+    resource_path: str | Path, reaper_running: bool, connected: bool, connection_problem: str | None = None
+) -> list[CheckItem]:
     """Read Reaper's config back and report what's in place, for the setup window."""
     from reapy.config.config import Config, web_interface_exists
 
@@ -400,10 +500,18 @@ def check_setup(resource_path: str | Path, reaper_running: bool, connected: bool
             items.append(CheckItem(False, label, f"Registered, but the file is missing: {path}"))
         else:
             items.append(CheckItem(True, label, str(path)))
+            if filename == "activate_reapy_server.py":
+                local_only = bridge_is_local_only(path)
+                detail = {
+                    True: "",
+                    False: "Reachable from other computers on the network. Run Setup again to fix.",
+                    None: "Couldn't check this reapy copy",
+                }[local_only]
+                items.append(CheckItem(local_only, "reapy bridge only reachable from this computer", detail))
 
     items.append(CheckItem(reaper_running or None, "Reaper running", "" if reaper_running else "Start Reaper to finish"))
     items.append(
         CheckItem(connected if reaper_running else None, "tnm-vofx connected to Reaper",
-                  "" if connected or not reaper_running else "Reaper is running but reapy can't reach it")
+                  "" if connected or not reaper_running else (connection_problem or "Reaper is running but reapy can't reach it"))
     )
     return items

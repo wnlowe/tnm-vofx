@@ -1,28 +1,35 @@
--- Install as a Reaper action (Actions > Show action list > New action... >
--- Load ReaScript...) and bind it to a toolbar button / keyboard shortcut.
+-- tnm-vofx: open the Name Regions dialog for the selected items.
 --
--- Select the media items you want named, then run this action. It fires a
--- fire-and-forget curl POST to the tnm-vofx Python app (must already be
--- running -- see the app's system tray icon), which does all the actual work
--- via its own live reapy connection: this script carries no project data,
--- it's purely a "wake up and show the dialog" signal.
+-- Registered as a Reaper action by tnm-vofx's "Set up Reaper..."; bind it to a
+-- toolbar button or keyboard shortcut.
+--
+-- It sends a "wake up" request to the tnm-vofx app on this computer, which does
+-- all the work through its own connection to Reaper; no project data is sent.
+-- The app's port isn't fixed: the app picks a free one on this computer and
+-- stores it in Reaper (global ext state "tnm_vofx"/"trigger_port") while it's
+-- running and connected.
 
-local PORT = 8765
-local URL = "http://127.0.0.1:" .. PORT .. "/trigger"
+local TITLE = "tnm-vofx"
 
-local function is_windows()
-  return reaper.GetOS():match("Win") ~= nil
+local function show(message)
+  reaper.ShowMessageBox(message, TITLE, 0)
 end
 
-local function run_detached(cmd)
-  if is_windows() then
-    -- `start /B` detaches so this call returns immediately and doesn't block
-    -- Reaper's UI thread while curl runs.
-    os.execute('start /B "" ' .. cmd)
-  else
-    os.execute(cmd .. " &")
-  end
+local port = reaper.GetExtState("tnm_vofx", "trigger_port")
+if port == "" or not port:match("^%d+$") then
+  show("The tnm-vofx app isn't running, or hasn't connected to Reaper yet.\n\n" ..
+       "Open tnm-vofx (its icon appears in the menu bar), wait a few seconds, then try again.")
+  return
 end
 
-local curl_cmd = string.format('curl -s -m 5 -X POST "%s"', URL)
-run_detached(curl_cmd)
+-- Run curl directly (no shell, so no console window flashes on Windows) and
+-- wait up to 3 s for the reply. ExecProcess returns "<exit code>\n<output>".
+local url = "http://127.0.0.1:" .. port .. "/trigger"
+local result = reaper.ExecProcess('curl -s -m 2 -X POST "' .. url .. '"', 3000)
+local exit_code = result and tonumber(result:match("^(%-?%d+)")) or -1
+
+if exit_code ~= 0 then
+  show("tnm-vofx didn't respond.\n\n" ..
+       "Quit and reopen the tnm-vofx app, then try again. If it keeps happening, " ..
+       "use \"Show Log Folder\" in the tnm-vofx menu and send the log to support.")
+end

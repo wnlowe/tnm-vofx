@@ -8,16 +8,24 @@ leaves it running, per the agreed architecture.
 import logging
 import sys
 
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from tnm_vofx.config.logging_setup import configure_logging
+from tnm_vofx.config.paths import log_dir
 from tnm_vofx.gui_focus import install_foreground_on_show
 from tnm_vofx.ptrpp.gui.converter_window import ConverterWindow
+from tnm_vofx.reaper_setup import secure_installed_runtime
 from tnm_vofx.reaper_setup_flow import ReaperSetupWindow
 from tnm_vofx.region_tool.bridge import TriggerBridge
 from tnm_vofx.region_tool.gui.floating_dialog import FloatingDialog
 from tnm_vofx.region_tool.gui.ingestion_dialog import IngestionDialog
-from tnm_vofx.region_tool.reaper_client import is_connected
+from tnm_vofx.region_tool.reaper_client import (
+    clear_trigger_port,
+    is_connected,
+    publish_trigger_port,
+)
 from tnm_vofx.region_tool.server import start_server
 from tnm_vofx.theming.fonts import load_bundled_fonts
 from tnm_vofx.theming.icons import app_icon
@@ -39,6 +47,13 @@ class TrayApp:
         self.tray_icon.show()
 
         self.server_handle = start_server(self.bridge)
+
+        # Keep Reaper told which port this app listens on (the Lua trigger reads
+        # it from Reaper): as soon as Reaper is up, and again after it restarts.
+        self._port_timer = QTimer()
+        self._port_timer.timeout.connect(self._publish_port)
+        self._port_timer.start(5000)
+        QTimer.singleShot(0, self._publish_port)
         self._converter_window: ConverterWindow | None = None
         self._setup_window: ReaperSetupWindow | None = None
 
@@ -52,6 +67,7 @@ class TrayApp:
         menu.addAction("Pro Tools -> Reaper Converter...", self.open_converter_window)
         menu.addSeparator()
         menu.addAction("Set up Reaper...", self.open_reaper_setup)
+        menu.addAction("Show Log Folder", self.open_log_folder)
         menu.addSeparator()
         menu.addAction("Quit", self.quit)
 
@@ -59,8 +75,12 @@ class TrayApp:
         menu.aboutToShow.connect(self._refresh_connection_status)
 
     def _refresh_connection_status(self) -> None:
-        connected = is_connected()
-        self.connection_action.setText("Reaper: connected" if connected else "Reaper: not connected")
+        # Short bridge timeout: this runs as the menu opens. A working bridge
+        # starts well within it; Set up Reaper > Check Status waits longer and says why.
+        connected = is_connected(bridge_timeout=1.0)
+        self.connection_action.setText(
+            "Reaper: connected" if connected else "Reaper: not connected (see Set up Reaper...)"
+        )
 
     def open_ingestion_dialog(self) -> None:
         dialog = IngestionDialog()
@@ -80,7 +100,16 @@ class TrayApp:
         self._setup_window.raise_()
         self._setup_window.activateWindow()
 
+    def open_log_folder(self) -> None:
+        """Opens the logs in Finder/Explorer, so a user can send them when something goes wrong."""
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(log_dir())))
+
+    def _publish_port(self) -> None:
+        publish_trigger_port(self.server_handle.port)
+
     def quit(self) -> None:
+        self._port_timer.stop()
+        clear_trigger_port(self.server_handle.port)
         self.server_handle.stop()
         self.app.quit()
 
@@ -88,6 +117,10 @@ class TrayApp:
 def main() -> None:
     configure_logging()
     logger.info("Starting tnm-vofx")
+    try:
+        secure_installed_runtime()  # older installs: make reapy's bridge local-only without re-running setup
+    except Exception:
+        logger.exception("Couldn't make the installed reapy bridge local-only")
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)

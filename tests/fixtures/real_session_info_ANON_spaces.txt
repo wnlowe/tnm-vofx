@@ -1,0 +1,90 @@
+SESSION NAME:    000000_PRJ_ ActorName01_CharacterName01_REC
+SAMPLE RATE:    96000.000000
+BIT DEPTH:    24-bit
+SESSION START TIMECODE:    00:00:00:00
+TIMECODE FORMAT:    60 Frame
+# OF AUDIO TRACKS:    6
+# OF AUDIO CLIPS:    320
+# OF AUDIO FILES:    248
+
+
+O N L I N E  F I L E S  I N  S E S S I O N
+Filename                                      Location
+000000_PRJ_ ActorName01_4060_01.wav           Storage Volume 01:Source:000000_PRJ_ ActorName01_CharacterName01_REC:Audio Files:
+000000_PRJ_ ActorName01_4061_01.wav           Storage Volume 01:Source:000000_PRJ_ ActorName01_CharacterName01_REC:Audio Files:
+000000_PRJ_ ActorName01_Zoom RECORD_01.wav    Storage Volume 01:Source:000000_PRJ_ ActorName01_CharacterName01_REC:Audio Files:
+000000_PRJ_ ActorName01_4060_02.wav           Storage Volume 01:Source:000000_PRJ_ ActorName01_CharacterName01_REC:Audio Files:
+
+
+O F F L I N E  F I L E S  I N  S E S S I O N
+Filename                                      Location
+
+
+O N L I N E  C L I P S  I N  S E S S I O N
+CLIP NAME                                 Source File
+000000_PRJ_ ActorName01_4060_01           000000_PRJ_ ActorName01_4060_01.wav
+000000_PRJ_ ActorName01_4060_01-02        000000_PRJ_ ActorName01_4060_01.wav
+000000_PRJ_ ActorName01_4060_02           000000_PRJ_ ActorName01_4060_02.wav
+000000_PRJ_ ActorName01_4060_02-02        000000_PRJ_ ActorName01_4060_02.wav
+000000_PRJ_ ActorName01_4061_01           000000_PRJ_ ActorName01_4061_01.wav
+000000_PRJ_ ActorName01_Zoom RECORD_01    000000_PRJ_ ActorName01_Zoom RECORD_01.wav
+
+
+P L U G - I N S  L I S T I N G
+MANUFACTURER                PLUG-IN NAME                VERSION             FORMAT              STEMS                       NUMBER OF INSTANCES
+
+
+T R A C K  L I S T I N G
+TRACK NAME:    000000_PRJ_ ActorName01_4060
+COMMENTS:
+USER DELAY:    0 Samples
+STATE:
+PLUG-INS:
+CHANNEL     EVENT       CLIP NAME                         START TIME        END TIME          DURATION          STATE
+1           1           000000_PRJ_ ActorName01_4060_01       00:01:21:48       00:05:08:03       00:03:46:15    Unmuted
+1           2           000000_PRJ_ ActorName01_4060_02       00:05:08:06       00:05:48:47       00:00:40:40    Unmuted
+
+
+TRACK NAME:    SELECTS
+COMMENTS:
+USER DELAY:    0 Samples
+STATE:
+PLUG-INS:
+CHANNEL     EVENT       CLIP NAME                         START TIME        END TIME          DURATION          STATE
+1           1           000000_PRJ_ ActorName01_4060_01-02       00:04:33:38       00:04:56:30       00:00:22:51    Unmuted
+1           2           000000_PRJ_ ActorName01_4060_02-02       00:05:22:40       00:05:46:29       00:00:23:49    Unmuted
+
+
+TRACK NAME:    ALTS
+COMMENTS:
+USER DELAY:    0 Samples
+STATE:
+PLUG-INS:
+CHANNEL     EVENT       CLIP NAME                         START TIME        END TIME          DURATION          STATE
+
+
+TRACK NAME:    000000_PRJ_ ActorName01_4061
+COMMENTS:
+USER DELAY:    0 Samples
+STATE: Muted
+PLUG-INS:
+CHANNEL     EVENT       CLIP NAME                         START TIME        END TIME          DURATION          STATE
+1           1           000000_PRJ_ ActorName01_4061_01       00:01:21:48       00:05:08:03       00:03:46:15    Unmuted
+
+
+TRACK NAME:    000000_PRJ_ ActorName01_Zoom RECORD
+COMMENTS:
+USER DELAY:    0 Samples
+STATE:
+PLUG-INS:
+CHANNEL     EVENT       CLIP NAME                         START TIME        END TIME          DURATION          STATE
+1           1           000000_PRJ_ ActorName01_Zoom RECORD_01       00:01:21:48       00:05:08:03       00:03:46:15    Unmuted
+
+
+M A R K E R S  L I S T I N G
+#       LOCATION         TIME REFERENCE        UNITS        NAME                                 TRACK NAME                           TRACK TYPE       COMMENTS
+1       00:00:02:10      208228                Samples      SPOPKEN                              Markers                              Ruler
+2       00:00:54:15      5209002               Samples      PROJECTED                            Markers                              Ruler
+30      01:08:04:40      392129414             Samples      BULLET HIT-REACT  ARMOR HEAVY        Markers                              Ruler
+35      01:23:38:24      481766549             Samples      GUARDIAN CRTR BREATHING_PAIN/EFFORT    Markers                              Ruler
+39      01:40:58:16      581594982             Samples      CHOKED                               Markers                              Ruler

@@ -8,6 +8,7 @@ import typer
 from tnm_vofx.ptrpp.audio_resolver import AudioResolver
 from tnm_vofx.ptrpp.pt_parser import parse_session_info_text
 from tnm_vofx.ptrpp.rpp_writer import write_rpp
+from tnm_vofx.ptrpp.source_offsets import assign_source_offsets
 
 app = typer.Typer(add_completion=False)
 
@@ -16,29 +17,36 @@ app = typer.Typer(add_completion=False)
 def convert(
     session_info_txt: Path = typer.Argument(..., help='Pro Tools "Session Info as Text" export'),
     out_rpp: Path = typer.Argument(..., help="Output .rpp path"),
-    audio_dir: Path = typer.Option(None, "--audio-dir", help="Folder to search for referenced source audio"),
+    audio_dir: Path = typer.Option(
+        ..., "--audio-dir", exists=True, file_okay=False, help="Folder containing the session's audio files"
+    ),
     template: Path = typer.Option(
-        None, "--template", help="A real Reaper-saved .rpp to clone chunk structure from (strongly recommended)"
+        None, "--template", help="Optional Reaper project to start from; its own tracks and settings are kept"
     ),
 ):
-    if not template:
-        typer.secho(
-            "Warning: no --template given, using the bundled best-effort fallback template "
-            "(not verified against a real Reaper save). Pass --template with a real .rpp for reliable output.",
-            fg=typer.colors.YELLOW,
-        )
 
     text = session_info_txt.read_text(encoding="utf-8")
     session = parse_session_info_text(text)
 
     resolver = AudioResolver(audio_dir, rpp_dir=out_rpp.parent)
+    report = assign_source_offsets(session, resolver.find)
     write_rpp(session, out_rpp, template_path=template, resolve_audio=resolver.resolve)
 
     typer.echo(f"Wrote {out_rpp} ({len(session.tracks)} tracks, {len(session.markers)} markers)")
-    if resolver.unresolved:
-        typer.secho(f"{len(resolver.unresolved)} source file(s) could not be resolved:", fg=typer.colors.YELLOW)
-        for name in resolver.unresolved:
+    if report.missing_files:
+        typer.secho(
+            f"{len(report.missing_files)} audio file(s) not found; {len(report.missing_clips)} clip(s) "
+            'were placed as empty "MISSING: ..." items:',
+            fg=typer.colors.YELLOW,
+        )
+        for name in report.missing_files:
             typer.echo(f"  - {name}")
+    if report.estimated_clips:
+        typer.secho(
+            f"{len(report.estimated_clips)} clip(s) had no timestamp in their audio file; their start "
+            "point in the file was estimated from the timeline.",
+            fg=typer.colors.YELLOW,
+        )
 
 
 def main() -> None:

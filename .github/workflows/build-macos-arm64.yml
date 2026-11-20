@@ -67,6 +67,11 @@ jobs:
           case "$SITE" in "$PWD"/build/reaper-python/*) ;; *) echo "copied Python reports a site-packages outside the copy"; exit 1;; esac
           uv pip install --python "$RT_PY" --target "$SITE" -r build/reaper-python-reqs.txt
           "$RT_PY" -I -c "import importlib.util as u; print('reapy at', u.find_spec('reapy').origin)"
+          # Bridge local-only (it would otherwise accept code from any computer on the
+          # network) and on a free port of this computer.
+          uv run python -c "from pathlib import Path; from tnm_vofx.reaper_setup import patch_bundled_reapy; patch_bundled_reapy(Path('build/reaper-python'))"
+          grep -q '"127.0.0.1", port' build/reaper-python/lib/python3*/site-packages/reapy/tools/network/server.py
+          grep -q '_tnm_vofx_free_port' build/reaper-python/lib/python3*/site-packages/reapy/reascripts/activate_reapy_server.py
           ls -l build/reaper-python/lib/libpython3*.dylib
           COPYFILE_DISABLE=1 tar -czf build/reaper-python.tar.gz -C build reaper-python
           ls -lh build/reaper-python.tar.gz

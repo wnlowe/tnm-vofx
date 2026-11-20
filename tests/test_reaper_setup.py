@@ -1,3 +1,4 @@
+import importlib.util
 import io
 import sys
 import tarfile
@@ -89,10 +90,21 @@ def _lib_name() -> str:
     return "lib/libpython3.12.so"
 
 
+def _real_reapy_file(module: str) -> Path:
+    """Source file of the pinned reapy version, without running it."""
+    return Path(importlib.util.find_spec(module).origin)
+
+
+REAL_ACTIVATE = _real_reapy_file("reapy.reascripts.activate_reapy_server")
+REAL_SERVER = _real_reapy_file("reapy.tools.network.server")
+
+
 def _make_runtime_tarball(path, payload=b"x"):
+    site = "reaper-python/lib/python3.12/site-packages/reapy"
     files = {
         f"reaper-python/{_lib_name()}": payload,
-        "reaper-python/lib/python3.12/site-packages/reapy/reascripts/activate_reapy_server.py": b"# reapy",
+        f"{site}/reascripts/activate_reapy_server.py": REAL_ACTIVATE.read_bytes(),
+        f"{site}/tools/network/server.py": REAL_SERVER.read_bytes(),
     }
     with tarfile.open(path, "w:gz") as tar:
         for name, data in files.items():
@@ -109,15 +121,18 @@ def test_install_bundled_runtime_extracts_and_locates(tmp_path):
     assert runtime.shared_library.is_file()
     assert "reaper-python" in runtime.shared_library.parts
     assert runtime.activate_script.name == "activate_reapy_server.py"
+    assert bridge_is_local_only(runtime.activate_script) is True  # patched on install
 
 
 def test_install_bundled_runtime_reextracts_only_when_tarball_changes(tmp_path):
     dest = tmp_path / "appdata"
-    runtime = install_bundled_runtime(_make_runtime_tarball(tmp_path / "a.tar.gz", b"v1"), dest)
+    # Built once and reused: rebuilding embeds a new gzip timestamp, i.e. a different tarball.
+    tarball_v1 = _make_runtime_tarball(tmp_path / "a.tar.gz", b"v1")
+    runtime = install_bundled_runtime(tarball_v1, dest)
     stray = runtime.shared_library.parent / "stray.txt"
     stray.write_text("left alone", encoding="utf-8")
 
-    install_bundled_runtime(_make_runtime_tarball(tmp_path / "a.tar.gz", b"v1"), dest)
+    install_bundled_runtime(tarball_v1, dest)
     assert stray.exists()  # same tarball: not re-extracted
 
     runtime = install_bundled_runtime(_make_runtime_tarball(tmp_path / "a.tar.gz", b"v2"), dest)
@@ -238,3 +253,89 @@ def test_check_setup_reports_configured_install(tmp_path):
     assert after["reapy bridge action"] is True
     assert after["tnm_trigger_region_tool action"] is True
     assert after["Reaper running"] is None
+
+
+# --- reapy bridge: local-only -------------------------------------------------
+
+from tnm_vofx.reaper_setup import (
+    bridge_is_local_only,
+    make_bridge_local_only,
+    make_bridge_port_dynamic,
+)
+
+
+def _runtime_with_real_reapy_server(tmp_path):
+    """A runtime layout holding the real bridge files from the pinned reapy version."""
+    reapy_dir = tmp_path / "reaper-python" / "lib" / "python3.12" / "site-packages" / "reapy"
+    (reapy_dir / "tools" / "network").mkdir(parents=True)
+    (reapy_dir / "reascripts").mkdir()
+    server = reapy_dir / "tools" / "network" / "server.py"
+    server.write_text(REAL_SERVER.read_text(encoding="utf-8"), encoding="utf-8")
+    activate = reapy_dir / "reascripts" / "activate_reapy_server.py"
+    activate.write_text(REAL_ACTIVATE.read_text(encoding="utf-8"), encoding="utf-8")
+    return tmp_path / "reaper-python", server, activate
+
+
+def test_real_reapy_bridge_is_patched_to_loopback(tmp_path):
+    runtime_dir, server, activate = _runtime_with_real_reapy_server(tmp_path)
+    assert bridge_is_local_only(activate) is False  # pinned reapy listens on every interface
+
+    make_bridge_local_only(runtime_dir)
+    text = server.read_text(encoding="utf-8")
+    assert '("127.0.0.1", port)' in text and '"0.0.0.0"' not in text
+    assert bridge_is_local_only(activate) is True
+
+    make_bridge_local_only(runtime_dir)  # idempotent
+    assert server.read_text(encoding="utf-8") == text
+    compile(text, str(server), "exec")  # still valid Python
+
+
+def test_patch_refuses_unrecognized_reapy(tmp_path):
+    runtime_dir, server, _ = _runtime_with_real_reapy_server(tmp_path)
+    server.write_text("def something_else(): pass\n", encoding="utf-8")
+    with pytest.raises(ReaperSetupError):
+        make_bridge_local_only(runtime_dir)
+
+
+def test_check_setup_reports_exposed_bridge(tmp_path):
+    runtime_dir, _, activate = _runtime_with_real_reapy_server(tmp_path)
+    resource = tmp_path / "REAPER"
+    resource.mkdir()
+    (resource / "reaper.ini").write_text("[reaper]\ncsurf_cnt=0\n", encoding="utf-8")
+    lib = runtime_dir / "lib" / "libpython3.12.dylib"
+    lib.write_bytes(b"x")
+    configure_reaper(resource, PythonRuntime(lib, activate))
+
+    label = "reapy bridge only reachable from this computer"
+    status = {i.label: i.ok for i in check_setup(resource, reaper_running=False, connected=False)}
+    assert status[label] is False
+    make_bridge_local_only(runtime_dir)
+    status = {i.label: i.ok for i in check_setup(resource, reaper_running=False, connected=False)}
+    assert status[label] is True
+
+
+def test_real_reapy_bridge_port_is_patched_to_pick_a_free_port(tmp_path):
+    import socket
+
+    runtime_dir, _, activate = _runtime_with_real_reapy_server(tmp_path)
+    make_bridge_port_dynamic(runtime_dir)
+    text = activate.read_text(encoding="utf-8")
+    assert "server_port = _tnm_vofx_free_port(reapy.config.REAPY_SERVER_PORT)" in text
+    compile(text, str(activate), "exec")  # still valid Python
+    make_bridge_port_dynamic(runtime_dir)  # idempotent
+    assert activate.read_text(encoding="utf-8") == text
+
+    # Run the injected helper on its own (the script itself only runs inside Reaper).
+    helper_src = text[text.index("def _tnm_vofx_free_port") : text.index("def get_new_reapy_server")]
+    namespace: dict = {}
+    exec(compile(helper_src, "helper", "exec"), namespace)  # noqa: S102 -- our own injected helper
+    pick = namespace["_tnm_vofx_free_port"]
+
+    holder = socket.socket()
+    holder.bind(("127.0.0.1", 0))
+    holder.listen()
+    taken = holder.getsockname()[1]
+    try:
+        assert pick(taken) not in (taken, 0)  # in use on this computer: picks another free port
+    finally:
+        holder.close()
