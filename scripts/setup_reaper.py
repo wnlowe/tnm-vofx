@@ -2,8 +2,11 @@
 tnm-vofx Lua trigger script as a Reaper action, so there's nothing left to do
 manually in Reaper's Action List.
 
+The packaged app does the same thing from its tray menu (Set up Reaper...);
+this script is for running from a source checkout.
+
 For a standard (non-portable) Reaper install, the resource folder is found
-automatically -- Reaper can be open or closed.
+automatically.
 
 For a PORTABLE Reaper install, there's no fixed install location to look in,
 so detection instead requires a currently running Reaper process:
@@ -18,11 +21,10 @@ list..., search "tnm_trigger_region_tool", and assign a toolbar button or
 keyboard shortcut to it.
 """
 
-import reapy
 import typer
 from reapy.config.resource_path import get_resource_path
 
-from tnm_vofx.reaper_setup import TRIGGER_LUA_SCRIPT, register_lua_action
+from tnm_vofx.reaper_setup import ReaperSetupError, configure_reaper
 
 app = typer.Typer(add_completion=False)
 
@@ -58,16 +60,23 @@ def main(
             raise typer.Exit(code=1)
 
     typer.echo(f"Configuring Reaper resource folder: {resolved_path}")
-    reapy.configure_reaper(resource_path=resolved_path)
+    try:
+        result = configure_reaper(resolved_path)
+    except (ReaperSetupError, FileNotFoundError) as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(code=1) from exc
 
-    action_id = register_lua_action(resolved_path, TRIGGER_LUA_SCRIPT)
-    typer.secho(f"Registered trigger action ({action_id}): {TRIGGER_LUA_SCRIPT.name}", fg=typer.colors.GREEN)
-
+    typer.echo(f"Reaper will load Python from: {result.python_library}")
+    typer.secho(f"Registered trigger action ({result.trigger_action_id})", fg=typer.colors.GREEN)
     typer.echo(
         'In Reaper: Actions > Show action list..., search "tnm_trigger_region_tool", '
         "and assign a toolbar button or keyboard shortcut to it."
     )
-    typer.secho("Done. Restart Reaper for these changes to take effect.", fg=typer.colors.GREEN)
+    typer.secho(
+        "Done. Start Reaper for these changes to take effect. (If Reaper was open "
+        "while this ran, it may overwrite them when it quits -- re-run with it closed.)",
+        fg=typer.colors.GREEN,
+    )
 
 
 if __name__ == "__main__":

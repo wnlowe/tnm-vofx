@@ -21,7 +21,12 @@ Either installs `uv` if it isn't already on your PATH, then installs the pinned
 Python version and every project dependency via `uv sync`. If you already have
 `uv`, you can skip straight to `uv sync`.
 
-Then, one-time per machine, configure Reaper (bridges reapy for the tray app,
+**Using the packaged macOS app instead?** Quit Reaper, then choose **Set up
+Reaper...** from the tray menu. The app ships its own Python runtime with reapy
+for Reaper to load (extracted to `~/Library/Application Support/tnm-vofx/`), so
+nothing else needs installing.
+
+From source, one-time per machine, configure Reaper (bridges reapy for the tray app,
 and registers the Lua trigger script as a Reaper action -- no manual "Load
 ReaScript..." needed):
 

@@ -1,4 +1,16 @@
-from tnm_vofx.reaper_setup import register_lua_action
+import io
+import sys
+import tarfile
+
+import pytest
+
+from tnm_vofx.reaper_setup import (
+    PythonRuntime,
+    ReaperSetupError,
+    configure_reaper,
+    install_bundled_runtime,
+    register_lua_action,
+)
 
 
 def test_registers_new_action(tmp_path):
@@ -60,7 +72,92 @@ def test_appends_without_corrupting_existing_lines_missing_trailing_newline(tmp_
 
 
 def test_raises_when_script_missing(tmp_path):
-    import pytest
-
     with pytest.raises(FileNotFoundError):
         register_lua_action(tmp_path, tmp_path / "does_not_exist.lua")
+
+
+# --- bundled runtime + full configure ---------------------------------------
+
+def _lib_name() -> str:
+    if sys.platform == "darwin":
+        return "lib/libpython3.12.dylib"
+    if sys.platform.startswith("win"):
+        return "python312.dll"
+    return "lib/libpython3.12.so"
+
+
+def _make_runtime_tarball(path, payload=b"x"):
+    files = {
+        f"reaper-python/{_lib_name()}": payload,
+        "reaper-python/lib/python3.12/site-packages/reapy/reascripts/activate_reapy_server.py": b"# reapy",
+    }
+    with tarfile.open(path, "w:gz") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return path
+
+
+def test_install_bundled_runtime_extracts_and_locates(tmp_path):
+    tarball = _make_runtime_tarball(tmp_path / "rt.tar.gz")
+    runtime = install_bundled_runtime(tarball, tmp_path / "appdata")
+
+    assert runtime.shared_library.is_file()
+    assert "reaper-python" in runtime.shared_library.parts
+    assert runtime.activate_script.name == "activate_reapy_server.py"
+
+
+def test_install_bundled_runtime_reextracts_only_when_tarball_changes(tmp_path):
+    dest = tmp_path / "appdata"
+    runtime = install_bundled_runtime(_make_runtime_tarball(tmp_path / "a.tar.gz", b"v1"), dest)
+    stray = runtime.shared_library.parent / "stray.txt"
+    stray.write_text("left alone", encoding="utf-8")
+
+    install_bundled_runtime(_make_runtime_tarball(tmp_path / "a.tar.gz", b"v1"), dest)
+    assert stray.exists()  # same tarball: not re-extracted
+
+    runtime = install_bundled_runtime(_make_runtime_tarball(tmp_path / "a.tar.gz", b"v2"), dest)
+    assert not stray.exists()  # new tarball: replaced cleanly
+    assert runtime.shared_library.read_bytes() == b"v2"
+
+
+def test_install_bundled_runtime_missing_tarball(tmp_path):
+    with pytest.raises(ReaperSetupError):
+        install_bundled_runtime(tmp_path / "nope.tar.gz", tmp_path / "appdata")
+
+
+def test_configure_reaper_writes_all_config(tmp_path):
+    resource = tmp_path / "REAPER"
+    resource.mkdir()
+    (resource / "reaper.ini").write_text("[reaper]\ncsurf_cnt=0\n", encoding="utf-8")
+    lib = tmp_path / "rt" / "lib" / "libpython3.12.dylib"
+    lib.parent.mkdir(parents=True)
+    lib.write_bytes(b"x")
+    activate = tmp_path / "rt" / "activate_reapy_server.py"
+    activate.write_text("# reapy", encoding="utf-8")
+
+    result = configure_reaper(resource, PythonRuntime(lib, activate))
+
+    ini = (resource / "reaper.ini").read_text(encoding="utf-8")
+    assert "reascript=1" in ini
+    assert f"pythonlibpath64={lib.parent}" in ini
+    assert "pythonlibdll64=libpython3.12.dylib" in ini
+    assert "HTTP 0 2307" in ini
+    kb = (resource / "reaper-kb.ini").read_text(encoding="utf-8")
+    assert str(activate.resolve()) in kb
+    assert "tnm_trigger_region_tool.lua" in kb
+    extstate = (resource / "reaper-extstate.ini").read_text(encoding="utf-8")
+    assert "activate_reapy_server" in extstate
+    assert result.trigger_action_id.startswith('"_RS')
+
+    # Re-running doesn't duplicate anything.
+    configure_reaper(resource, PythonRuntime(lib, activate))
+    kb_again = (resource / "reaper-kb.ini").read_text(encoding="utf-8")
+    assert kb_again.count("SCR 4 0") == 2
+    assert (resource / "reaper.ini").read_text(encoding="utf-8").count("HTTP 0 2307") == 1
+
+
+def test_configure_reaper_rejects_non_reaper_folder(tmp_path):
+    with pytest.raises(ReaperSetupError):
+        configure_reaper(tmp_path, PythonRuntime(tmp_path / "lib", tmp_path / "a.py"))

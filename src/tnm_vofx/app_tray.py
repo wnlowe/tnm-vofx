@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from tnm_vofx.config.logging_setup import configure_logging
 from tnm_vofx.ptrpp.gui.converter_window import ConverterWindow
+from tnm_vofx.reaper_setup_flow import run_reaper_setup
 from tnm_vofx.region_tool.bridge import TriggerBridge
 from tnm_vofx.region_tool.gui.floating_dialog import FloatingDialog
 from tnm_vofx.region_tool.gui.ingestion_dialog import IngestionDialog
@@ -47,6 +48,8 @@ class TrayApp:
 
         menu.addAction("Configure Spreadsheet...", self.open_ingestion_dialog)
         menu.addAction("Pro Tools -> Reaper Converter...", self.open_converter_window)
+        menu.addSeparator()
+        menu.addAction("Set up Reaper...", run_reaper_setup)
         menu.addSeparator()
         menu.addAction("Quit", self.quit)
 
