@@ -51,7 +51,15 @@ jobs:
           # Same reapy (and its deps) versions as the app, from the locked venv.
           uv pip freeze | grep -iE '^(python-reapy|psutil|typing-extensions)==' > build/reaper-python-reqs.txt
           cat build/reaper-python-reqs.txt
-          uv pip install --python build/reaper-python/bin/python3 -r build/reaper-python-reqs.txt
+          grep -qi '^python-reapy==' build/reaper-python-reqs.txt || { echo "python-reapy missing from uv pip freeze"; exit 1; }
+          # Install into the copy's own site-packages explicitly (--target), so
+          # nothing depends on uv deciding which interpreter/prefix to use.
+          RT_PY=build/reaper-python/bin/python3
+          SITE=$("$RT_PY" -c "import sysconfig; print(sysconfig.get_path('purelib'))")
+          echo "Installing into $SITE"
+          case "$SITE" in "$PWD"/build/reaper-python/*) ;; *) echo "copied Python reports a site-packages outside the copy"; exit 1;; esac
+          uv pip install --python "$RT_PY" --target "$SITE" -r build/reaper-python-reqs.txt
+          "$RT_PY" -I -c "import importlib.util as u; print('reapy at', u.find_spec('reapy').origin)"
           ls -l build/reaper-python/lib/libpython3*.dylib
           COPYFILE_DISABLE=1 tar -czf build/reaper-python.tar.gz -C build reaper-python
           ls -lh build/reaper-python.tar.gz
@@ -68,6 +76,7 @@ jobs:
           import sys, json, socket, importlib.util
           print('prefix:', sys.prefix, sys.version)
           assert sys.prefix.startswith('$RUNNER_TEMP'), 'embedded Python resolved the wrong prefix'
+          print('sys.path:', sys.path)
           assert importlib.util.find_spec('reapy'), 'reapy not importable'
           assert importlib.util.find_spec('reapy.reascripts.activate_reapy_server')
           print('embedded runtime OK')
