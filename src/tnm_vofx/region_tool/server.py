@@ -89,7 +89,10 @@ def start_server(bridge: TriggerBridge, host: str = HOST, preferred_port: int = 
     app = create_app(bridge)
     sock = bind_free_port(host, preferred_port)
     port = sock.getsockname()[1]
-    config = uvicorn.Config(app, host=host, port=port, log_level="warning")
+    # log_config=None: uvicorn's own logging setup uses a console formatter that
+    # crashes when there's no console (a windowed Windows app has sys.stdout =
+    # None). Its log records go to the app's logging instead (logging_setup.py).
+    config = uvicorn.Config(app, host=host, port=port, log_level="warning", log_config=None)
     server = uvicorn.Server(config)
 
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, name="tnm-vofx-uvicorn", daemon=True)

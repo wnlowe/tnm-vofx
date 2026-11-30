@@ -163,8 +163,16 @@ jobs:
             EXE=dist/tnm-vofx.app/Contents/MacOS/tnm-vofx
             LOGS="$HOME/Library/Application Support/tnm-vofx/logs"
           fi
-          "$EXE" &
-          APP_PID=$!
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # Like a double-click: Start-Process hands the app no console or output
+            # handles (sys.stdout is None), which is how users run it. Launching from
+            # bash would hand it bash's handles and hide crashes that only happen then.
+            pwsh -NoProfile -Command "Start-Process -FilePath '$(cygpath -w "$EXE")'"
+            APP_PID=""
+          else
+            "$EXE" &
+            APP_PID=$!
+          fi
           ok=0
           for _ in $(seq 30); do
             if curl -sf http://127.0.0.1:8765/health; then ok=1; break; fi

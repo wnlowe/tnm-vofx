@@ -125,3 +125,11 @@ def test_each_action_has_its_own_route_and_unknown_ones_are_rejected():
     assert client.post("/trigger").status_code == 200  # older region trigger scripts
     assert client.post("/trigger/nope").status_code == 404
     assert bridge.trigger_received.actions == ["regions", "breathing", "regions"]
+
+
+def test_server_starts_without_a_console(monkeypatch):
+    """A windowed Windows app has no console: sys.stdout/sys.stderr are None (crashed uvicorn's log setup)."""
+    monkeypatch.setattr("sys.stdout", None)
+    monkeypatch.setattr("sys.stderr", None)
+    handle = start_server(_Bridge(), preferred_port=0)
+    handle.stop()

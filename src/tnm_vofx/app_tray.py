@@ -6,6 +6,7 @@ leaves it running, per the agreed architecture.
 """
 
 import logging
+import os
 import sys
 
 from PySide6.QtCore import QTimer, QUrl
@@ -128,6 +129,11 @@ class TrayApp:
 
 
 def main() -> None:
+    # A windowed app (double-clicked on Windows) has no console, so sys.stdout and
+    # sys.stderr are None and anything that prints would crash. Send it nowhere.
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115 -- lives as long as the app
     configure_logging()
     logger.info("Starting tnm-vofx")
     try:
