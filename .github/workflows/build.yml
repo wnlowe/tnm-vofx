@@ -27,10 +27,12 @@ jobs:
           - target: macos-arm64
             runner: macos-15
             machine: arm64 # platform.machine() the runtime must report
+            uv_platform: aarch64-apple-darwin # pick packages for MACOSX_DEPLOYMENT_TARGET, not the runner's macOS
           # Intel (x86_64) macOS runner.
           - target: macos-x86_64
             runner: macos-15-intel
             machine: x86_64
+            uv_platform: x86_64-apple-darwin
           - target: windows-x64
             runner: windows-latest
             machine: AMD64
@@ -46,6 +48,14 @@ jobs:
       # install location baked in, so the copy won't work. uv-managed
       # (python-build-standalone) builds are relocatable.
       UV_PYTHON_PREFERENCE: only-managed
+      # Oldest macOS the app runs on. The runners are on a newer macOS, and left
+      # alone uv picks packages built for that (numpy's macOS 14 build, ...),
+      # so the macOS jobs install for this version instead (matrix.uv_platform),
+      # and "Check the oldest macOS" fails the build if anything needs newer.
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      TARGET_PLATFORM: ${{ matrix.uv_platform }}
+      # Install once, explicitly, below; later `uv run`s mustn't re-resolve for the runner's macOS.
+      UV_NO_SYNC: "1"
 
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +63,12 @@ jobs:
       - uses: astral-sh/setup-uv@v6
 
       - name: Install dependencies
-        run: uv sync --group build
+        run: |
+          if [ -n "$TARGET_PLATFORM" ]; then
+            uv sync --group build --python-platform "$TARGET_PLATFORM"
+          else
+            uv sync --group build
+          fi
 
       # Reaper can't load the Python inside the PyInstaller bundle (its stdlib
       # is packed in PyInstaller's archive), so ship a standalone copy of the
@@ -86,7 +101,7 @@ jobs:
           SITE=$(unixpath "$("$RT_PY" -c "import sysconfig; print(sysconfig.get_path('purelib'))")")
           echo "Installing into $SITE"
           case "$SITE" in "$PWD"/build/reaper-python/*) ;; *) echo "copied Python reports a site-packages outside the copy"; exit 1;; esac
-          uv pip install --python "$RT_PY" --target "$SITE" -r build/reaper-python-reqs.txt
+          uv pip install --python "$RT_PY" --target "$SITE" ${TARGET_PLATFORM:+--python-platform "$TARGET_PLATFORM"} -r build/reaper-python-reqs.txt
           "$RT_PY" -I -c "import importlib.util as u; print('reapy at', u.find_spec('reapy').origin)"
 
           # Bridge local-only (it would otherwise accept code from any computer on the
@@ -149,6 +164,13 @@ jobs:
             --add-data "reaper_scripts${SEP}reaper_scripts" \
             --add-data "build/reaper-python.tar.gz${SEP}reaper_python" \
             src/tnm_vofx/app_tray.py
+
+      # Anything built for a newer macOS can fail to load there, and the app then
+      # quits on launch without a word (PySide6 6.12 needs 14.4: crashed on 13.6).
+      # Covers the bundled Reaper runtime too (the checker opens the .tar.gz).
+      - name: Check the oldest macOS
+        if: runner.os == 'macOS'
+        run: uv run python .github/scripts/check_macos_minimum.py dist/tnm-vofx.app "$MACOSX_DEPLOYMENT_TARGET"
 
       - name: Verify the app launches
         run: |

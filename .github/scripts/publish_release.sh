@@ -26,7 +26,7 @@ If one never appears, that build failed: see the workflow run.
 | Mac with an Intel processor | \`tnm-vofx-macos-x86_64.zip\` |
 | Windows (64-bit) | \`tnm-vofx-windows-x64.zip\` |
 
-**Mac install:** unzip and move \`tnm-vofx.app\` to Applications. The app is unsigned:
+**Mac:** needs macOS 13 (Ventura) or later. Unzip and move \`tnm-vofx.app\` to Applications. The app is unsigned:
 right-click it and choose **Open** the first time.
 
 **Windows install:** unzip the \`tnm-vofx\` folder somewhere permanent (e.g. your Documents)
