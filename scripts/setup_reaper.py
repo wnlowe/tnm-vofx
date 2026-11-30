@@ -17,8 +17,8 @@ so detection instead requires a currently running Reaper process:
       on a portable install is also its resource folder) to skip detection.
 
 Restart Reaper after this completes. Then in Reaper: Actions > Show action
-list..., search "tnm_trigger_region_tool", and assign a toolbar button or
-keyboard shortcut to it.
+list..., search "tnm_trigger", and assign a toolbar button or keyboard
+shortcut to each action (tnm_trigger_region_tool, tnm_trigger_breathing_tool).
 """
 
 import typer
@@ -67,10 +67,11 @@ def main(
         raise typer.Exit(code=1) from exc
 
     typer.echo(f"Reaper will load Python from: {result.python_library}")
-    typer.secho(f"Registered trigger action ({result.trigger_action_id})", fg=typer.colors.GREEN)
+    for label, action_id in result.trigger_action_ids.items():
+        typer.secho(f"Registered {label} action ({action_id})", fg=typer.colors.GREEN)
     typer.echo(
-        'In Reaper: Actions > Show action list..., search "tnm_trigger_region_tool", '
-        "and assign a toolbar button or keyboard shortcut to it."
+        'In Reaper: Actions > Show action list..., search "tnm_trigger", '
+        "and assign a toolbar button or keyboard shortcut to each action."
     )
     typer.secho(
         "Done. Start Reaper for these changes to take effect. (If Reaper was open "

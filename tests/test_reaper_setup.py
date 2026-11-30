@@ -165,14 +165,17 @@ def test_configure_reaper_writes_all_config(tmp_path):
     kb = (resource / "reaper-kb.ini").read_text(encoding="utf-8")
     assert str(activate.resolve()) in kb
     assert "tnm_trigger_region_tool.lua" in kb
+    assert "tnm_trigger_breathing_tool.lua" in kb
+    assert "tnm_trigger_common.lua" not in kb  # a helper, not an action
     extstate = (resource / "reaper-extstate.ini").read_text(encoding="utf-8")
     assert "activate_reapy_server" in extstate
     assert result.trigger_action_id.startswith('"_RS')
+    assert set(result.trigger_action_ids) == {"Name Regions", "Breathing"}
 
     # Re-running doesn't duplicate anything.
     configure_reaper(resource, PythonRuntime(lib, activate))
     kb_again = (resource / "reaper-kb.ini").read_text(encoding="utf-8")
-    assert kb_again.count("SCR 4 0") == 2
+    assert kb_again.count("SCR 4 0") == 3
     assert (resource / "reaper.ini").read_text(encoding="utf-8").count("HTTP 0 2307") == 1
 
 
@@ -244,14 +247,16 @@ def test_check_setup_reports_configured_install(tmp_path):
     activate.write_text("#", encoding="utf-8")
 
     before = {i.label: i.ok for i in check_setup(resource, reaper_running=False, connected=False)}
-    assert before["tnm_trigger_region_tool action"] is False
+    assert before["Name Regions action (tnm_trigger_region_tool)"] is False
+    assert before["Breathing action (tnm_trigger_breathing_tool)"] is False
 
     configure_reaper(resource, PythonRuntime(lib, activate))
     after = {i.label: i.ok for i in check_setup(resource, reaper_running=False, connected=False)}
     assert after["Python enabled in Reaper"] is True
     assert after["reapy web interface"] is True
     assert after["reapy bridge action"] is True
-    assert after["tnm_trigger_region_tool action"] is True
+    assert after["Name Regions action (tnm_trigger_region_tool)"] is True
+    assert after["Breathing action (tnm_trigger_breathing_tool)"] is True
     assert after["Reaper running"] is None
 
 
@@ -339,3 +344,15 @@ def test_real_reapy_bridge_port_is_patched_to_pick_a_free_port(tmp_path):
         assert pick(taken) not in (taken, 0)  # in use on this computer: picks another free port
     finally:
         holder.close()
+
+
+def test_frozen_install_copies_every_action_and_the_shared_helper(tmp_path, monkeypatch):
+    import tnm_vofx.reaper_setup as setup_module
+
+    monkeypatch.setattr(setup_module, "IS_FROZEN", True)
+    installed = setup_module._install_trigger_scripts(tmp_path)
+
+    dest = tmp_path / "Scripts" / "tnm-vofx"
+    assert set(installed) == {"Name Regions", "Breathing"}
+    assert all(path.parent == dest and path.is_file() for path in installed.values())
+    assert (dest / "tnm_trigger_common.lua").is_file()

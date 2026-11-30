@@ -3,7 +3,11 @@
 import pytest
 
 import tnm_vofx.region_tool.settings as settings_module
-from tnm_vofx.region_tool.reaper_actions import category_prefix, region_names
+from tnm_vofx.region_tool.reaper_actions import (
+    DEFAULT_FOLDER_WORDS,
+    category_prefix,
+    region_names,
+)
 from tnm_vofx.region_tool.settings import (
     clean_folder_words,
     load_folder_words,
@@ -27,8 +31,22 @@ def test_folder_words(category, words, expected):
     assert category_prefix(category, words) == expected
 
 
-def test_default_list_keeps_todays_mantle_behaviour():
-    assert category_prefix("HeavyMantleExit") == "Mantle/HeavyExit"
+@pytest.mark.parametrize(
+    ("category", "expected"),
+    [
+        ("HeavyMantleExit", "Mantle/HeavyExit"),  # Mantle is listed before Heavy and Exit
+        ("LightAttack", "Light/Attack"),
+        ("ExtraLightHit", "ExtraLight/Hit"),  # ExtraLight is listed before Light
+        ("JumpLandHeavy", "JumpLand/Heavy"),  # JumpLand before Jump, and before Heavy
+        ("MeleeAttackExit_Heavy", "MeleeAttackExit/Heavy"),
+        ("Taunt", "Taunt"),  # no listed word: plain category
+    ],
+)
+def test_default_list(category, expected):
+    assert category_prefix(category) == expected
+
+
+def test_region_names_with_a_custom_list():
     assert region_names("HeavyVaultExit", ["A"], 2, ["Vault"]) == ["Vault/HeavyExit/A", "Vault/HeavyExit/MISSING_1"]
 
 
@@ -42,8 +60,9 @@ def app_data(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_list_defaults_to_mantle_until_saved(app_data):
-    assert load_folder_words() == ["Mantle"]
+def test_list_defaults_to_the_built_in_words_until_saved(app_data):
+    assert load_folder_words() == list(DEFAULT_FOLDER_WORDS)
+    assert load_folder_words()[:3] == ["BodyFall", "Build", "BulletHitReact"]
 
 
 def test_saved_list_round_trips_in_order(app_data):
@@ -58,7 +77,7 @@ def test_an_emptied_list_stays_empty(app_data):
 
 def test_corrupt_file_falls_back_to_default(app_data):
     (app_data / settings_module.FOLDER_WORDS_FILENAME).write_text("not json", encoding="utf-8")
-    assert load_folder_words() == ["Mantle"]
+    assert load_folder_words() == list(DEFAULT_FOLDER_WORDS)
 
 
 def test_settings_dialog_edits_the_list(app_data, qtbot, monkeypatch):
@@ -69,6 +88,7 @@ def test_settings_dialog_edits_the_list(app_data, qtbot, monkeypatch):
 
     monkeypatch.setattr(dialog_module, "current_project", no_reaper)
     monkeypatch.setattr(dialog_module, "load_global_settings", dialog_module.ProjectSettings)
+    save_folder_words(["Mantle"])
     dialog = dialog_module.IngestionDialog()
     qtbot.addWidget(dialog)
     assert dialog.folder_words() == ["Mantle"]
@@ -93,3 +113,29 @@ def test_settings_dialog_edits_the_list(app_data, qtbot, monkeypatch):
     dialog._on_save()  # saves the list even though no spreadsheet is loaded
     assert load_folder_words() == ["Vault"]
     assert shown == ["information", "warning"]  # duplicate notice, then "pick a spreadsheet first"
+
+
+def test_restore_defaults_refills_the_list_and_saves_on_save(app_data, qtbot, monkeypatch):
+    import tnm_vofx.region_tool.gui.ingestion_dialog as dialog_module
+
+    def no_reaper():
+        raise dialog_module.ReaperUnavailableError("offline")
+
+    monkeypatch.setattr(dialog_module, "current_project", no_reaper)
+    monkeypatch.setattr(dialog_module, "load_global_settings", dialog_module.ProjectSettings)
+    save_folder_words(["Vault"])
+    dialog = dialog_module.IngestionDialog()
+    qtbot.addWidget(dialog)
+    for kind in ("information", "warning", "critical"):
+        monkeypatch.setattr(dialog_module.QMessageBox, kind, lambda *a, **kw: None)
+
+    monkeypatch.setattr(dialog_module.QMessageBox, "question", lambda *a, **kw: dialog_module.QMessageBox.StandardButton.No)
+    dialog._restore_default_folder_words()
+    assert dialog.folder_words() == ["Vault"]  # declined: unchanged
+
+    monkeypatch.setattr(dialog_module.QMessageBox, "question", lambda *a, **kw: dialog_module.QMessageBox.StandardButton.Yes)
+    dialog._restore_default_folder_words()
+    assert dialog.folder_words() == list(DEFAULT_FOLDER_WORDS)
+    assert load_folder_words() == ["Vault"]  # not saved yet
+    dialog._on_save()
+    assert load_folder_words() == list(DEFAULT_FOLDER_WORDS)

@@ -46,7 +46,14 @@ IS_FROZEN = getattr(sys, "frozen", False)
 # Source checkout: repo root. Frozen: PyInstaller's bundle dir, where the build
 # puts reaper_scripts/ and the runtime tarball via --add-data.
 BUNDLE_ROOT = Path(sys._MEIPASS) if IS_FROZEN else Path(__file__).resolve().parent.parent.parent  # type: ignore[attr-defined]
-TRIGGER_LUA_SCRIPT = BUNDLE_ROOT / "reaper_scripts" / "tnm_trigger_region_tool.lua"
+TRIGGER_SCRIPTS_DIR = BUNDLE_ROOT / "reaper_scripts"
+# Loaded by every action script from its own folder; not an action itself.
+TRIGGER_COMMON_SCRIPT = TRIGGER_SCRIPTS_DIR / "tnm_trigger_common.lua"
+# The Reaper actions tnm-vofx adds: label -> Lua script.
+TRIGGER_ACTION_SCRIPTS = {
+    "Name Regions": TRIGGER_SCRIPTS_DIR / "tnm_trigger_region_tool.lua",
+    "Breathing": TRIGGER_SCRIPTS_DIR / "tnm_trigger_breathing_tool.lua",
+}
 BUNDLED_RUNTIME_TARBALL = BUNDLE_ROOT / "reaper_python" / "reaper-python.tar.gz"
 
 # Top-level folder name inside the tarball (set by the build workflow).
@@ -68,7 +75,12 @@ class PythonRuntime:
 class SetupResult:
     resource_path: Path
     python_library: Path
-    trigger_action_id: str
+    trigger_action_ids: dict[str, str]  # label (see TRIGGER_ACTION_SCRIPTS) -> Reaper action id
+
+    @property
+    def trigger_action_id(self) -> str:
+        """The Name Regions action's id."""
+        return self.trigger_action_ids["Name Regions"]
 
 
 def default_resource_path() -> Path | None:
@@ -381,22 +393,26 @@ def current_python_runtime() -> PythonRuntime:
     )
 
 
-def _install_trigger_script(resource_path: Path) -> Path:
-    """Path of the Lua trigger to register.
+def _install_trigger_scripts(resource_path: Path) -> dict[str, Path]:
+    """The Lua action scripts to register (label -> path), with the shared helper beside them.
 
-    From source, the repo copy is registered in place (edits take effect
-    immediately). Frozen, it's copied into Reaper's own Scripts folder, since
-    the .app may move or run from a translocated path.
+    From source, the repo copies are registered in place (edits take effect
+    immediately). Frozen, they're copied into Reaper's own Scripts folder, since
+    the app may move or run from a translocated path.
     """
-    if not TRIGGER_LUA_SCRIPT.is_file():
-        raise ReaperSetupError(f"Trigger script missing from this build: {TRIGGER_LUA_SCRIPT}")
+    for script in (TRIGGER_COMMON_SCRIPT, *TRIGGER_ACTION_SCRIPTS.values()):
+        if not script.is_file():
+            raise ReaperSetupError(f"Trigger script missing from this build: {script}")
     if not IS_FROZEN:
-        return TRIGGER_LUA_SCRIPT
+        return dict(TRIGGER_ACTION_SCRIPTS)
     dest_dir = resource_path / "Scripts" / "tnm-vofx"
     dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / TRIGGER_LUA_SCRIPT.name
-    shutil.copy2(TRIGGER_LUA_SCRIPT, dest)
-    return dest
+    shutil.copy2(TRIGGER_COMMON_SCRIPT, dest_dir / TRIGGER_COMMON_SCRIPT.name)
+    installed = {}
+    for label, script in TRIGGER_ACTION_SCRIPTS.items():
+        installed[label] = dest_dir / script.name
+        shutil.copy2(script, installed[label])
+    return installed
 
 
 def configure_reaper(
@@ -440,10 +456,11 @@ def configure_reaper(
     set_ext_state("reapy", "activate_reapy_server", reapy_action, str(resource_path))
     report(f"Registered reapy bridge action {reapy_action}: {runtime.activate_script}")
 
-    trigger_script = _install_trigger_script(resource_path)
-    trigger_action = register_lua_action(resource_path, trigger_script)
-    report(f"Registered trigger action {trigger_action}: {trigger_script}")
-    return SetupResult(resource_path, runtime.shared_library, trigger_action)
+    action_ids = {}
+    for label, script in _install_trigger_scripts(resource_path).items():
+        action_ids[label] = register_lua_action(resource_path, script)
+        report(f"Registered {label} action {action_ids[label]}: {script}")
+    return SetupResult(resource_path, runtime.shared_library, action_ids)
 
 
 REAPY_WEB_PORT = 2307  # reapy.config.WEB_INTERFACE_PORT
@@ -491,13 +508,15 @@ def check_setup(
 
     for label, filename in (
         ("reapy bridge action", "activate_reapy_server.py"),
-        ("tnm_trigger_region_tool action", TRIGGER_LUA_SCRIPT.name),
+        *((f"{name} action ({script.stem})", script.name) for name, script in TRIGGER_ACTION_SCRIPTS.items()),
     ):
         path = _registered_script(resource_path, filename)
         if path is None:
-            items.append(CheckItem(False, label, "Not in reaper-kb.ini"))
+            items.append(CheckItem(False, label, "Not in reaper-kb.ini. Run Setup again."))
         elif not path.is_file():
             items.append(CheckItem(False, label, f"Registered, but the file is missing: {path}"))
+        elif filename != "activate_reapy_server.py" and not (path.parent / TRIGGER_COMMON_SCRIPT.name).is_file():
+            items.append(CheckItem(False, label, f"{TRIGGER_COMMON_SCRIPT.name} is missing next to it. Run Setup again."))
         else:
             items.append(CheckItem(True, label, str(path)))
             if filename == "activate_reapy_server.py":

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from tnm_vofx.region_tool import spreadsheet
 from tnm_vofx.region_tool.reaper_client import ReaperUnavailableError, current_project
 from tnm_vofx.region_tool.settings import (
+    DEFAULT_FOLDER_WORDS,
     ProjectSettings,
     clean_folder_words,
     load_folder_words,
@@ -201,6 +202,9 @@ class IngestionDialog(QDialog):
         up_button.clicked.connect(lambda: self._move_folder_word(-1))
         down_button = QPushButton("Move Down", box)
         down_button.clicked.connect(lambda: self._move_folder_word(1))
+        restore_button = QPushButton("Restore Defaults", box)
+        restore_button.setToolTip("Put back the built-in list (takes effect when you Save)")
+        restore_button.clicked.connect(self._restore_default_folder_words)
 
         add_row = QHBoxLayout()
         add_row.addWidget(self.new_word_field, 1)
@@ -208,6 +212,7 @@ class IngestionDialog(QDialog):
         order_row = QHBoxLayout()
         order_row.addWidget(up_button)
         order_row.addWidget(down_button)
+        order_row.addWidget(restore_button)
         order_row.addStretch(1)
         order_row.addWidget(remove_button)
 
@@ -250,6 +255,21 @@ class IngestionDialog(QDialog):
         item = self.folder_words_list.takeItem(row)
         self.folder_words_list.insertItem(target, item)
         self.folder_words_list.setCurrentRow(target)
+
+    def _restore_default_folder_words(self) -> None:
+        if self.folder_words() == list(DEFAULT_FOLDER_WORDS):
+            return
+        answer = QMessageBox.question(
+            self,
+            "Folder words",
+            "Replace this computer's folder-word list with the built-in default list?\n\n"
+            "Nothing is saved until you click Save.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.folder_words_list.clear()
+            self.folder_words_list.addItems(DEFAULT_FOLDER_WORDS)
 
     # -- save ----------------------------------------------------------------
 

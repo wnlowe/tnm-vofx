@@ -37,7 +37,8 @@ NEXT_STEPS = (
     "<b>After setup:</b><ol style='margin-left:-20px'>"
     "<li>Start Reaper.</li>"
     "<li>Open <i>Actions &gt; Show action list...</i>, search "
-    "<code>tnm_trigger_region_tool</code>, and give it a shortcut or toolbar button.</li>"
+    "<code>tnm_trigger</code>, and give each action (<code>tnm_trigger_region_tool</code>, "
+    "<code>tnm_trigger_breathing_tool</code>) a shortcut or toolbar button.</li>"
     "<li>Click <b>Check Status</b> here to confirm everything is green.</li></ol>"
 )
 

@@ -114,13 +114,25 @@ class FloatingDialog(QDialog):
         self._set_inputs_enabled(True)
         self.status_label.setText("")
         self.character_field.set_candidates(spreadsheet.unique_values(self._sheet, self._settings.character_col))
-        self.category_field.set_candidates(spreadsheet.unique_values(self._sheet, self._settings.category_col))
+        categories = spreadsheet.unique_values(self._sheet, self._settings.category_col)
+        self.category_field.set_candidates(categories)
         self.character_field.set_value(self._settings.last_character)
-        self.category_field.set_value("")
+        self.category_field.set_value(self._suggested_category(categories))
 
         self.show()
         self.raise_()
         self.activateWindow()
+
+    def _suggested_category(self, categories: list[str]) -> str:
+        """Top fuzzy match for the name of the closest marker at or before the first selected item ('' if none)."""
+        try:
+            marker = reaper_actions.marker_before_selection(self._project)
+        except Exception:  # a suggestion is optional; never block the dialog over it
+            logger.warning("Couldn't read markers for the category suggestion", exc_info=True)
+            return ""
+        suggestion = reaper_actions.suggest_from_marker(marker, categories)
+        logger.info("Category suggestion from marker %r: %r", marker, suggestion)
+        return suggestion
 
     def _set_inputs_enabled(self, enabled: bool) -> None:
         self.character_field.setEnabled(enabled)

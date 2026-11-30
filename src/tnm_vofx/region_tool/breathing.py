@@ -1,0 +1,257 @@
+"""Breathing regions: names for breaths, efforts and transitions.
+
+Kept free of Qt imports so it's unit-testable without Reaper (see tests/test_breathing.py).
+
+The names copy the reference set's rules (folder _DNE_TNM/Dev/BREATHING_REF), quirks
+included, with these deliberate changes:
+- the top folder is BREATHING (not BREATHING_REF);
+- every heavily-injured file uses "Heavily_Injured" (the reference spells it four ways);
+- the folder "Injured Transtions Heavy Medium" is spelled "Injured Transitions Heavy Medium";
+- numbers are two digits (_01, not _001).
+
+Region names are full paths, so rendering with $region rebuilds the folder tree:
+
+    BREATHING/EFFORTS/HEAVY/Healthy Effort Heavy/vox_breath_default_effort_heavy_CROSS_in_01
+    BREATHING/TRANSITIONS/Healthy Transition Heavy Medium/vox_breath_Normal_H2M_Inhale_CROSS_01A
+    BREATHING/TRANSITIONS/Weak Transition Heavy Medium/vox_breath_weak_H2M_CROSS_in_01A
+
+Breath and Effort numbers continue after the highest one already in the session
+for the same category, character and direction (in and out count separately).
+Transitions come in sets (01A, 01B, ... 02A, ...); a new run starts at the set
+after the highest one already in the session for that category, character and
+direction.
+"""
+
+import re
+from dataclasses import dataclass
+
+TOP_FOLDER = "BREATHING"
+
+BREATH = "Breath"
+EFFORT = "Effort"
+TRANSITION = "Transition"
+MODES = (BREATH, EFFORT, TRANSITION)
+
+IN = "in"
+OUT = "out"
+
+# Direction choices in the dialog.
+ALL_IN = "all_in"
+ALL_OUT = "all_out"
+COMBO_IN_FIRST = "combo_in_first"
+COMBO_OUT_FIRST = "combo_out_first"
+
+HEALTH_STATES = ("Healthy", "Weak", "Injured", "Heavily Injured")
+
+# Health word in file names. Breath/Effort and Transitions spell them differently in the reference.
+_HEALTH_WORD = {"Healthy": "default", "Weak": "weak", "Injured": "injured", "Heavily Injured": "Heavily_Injured"}
+_TRANSITION_HEALTH_WORD = {"Healthy": "Normal", "Weak": "weak", "Injured": "Injured", "Heavily Injured": "Heavily_Injured"}
+
+# (intensity folder, category label, file-name word)
+_BREATH_INTENSITIES = (
+    ("EXTRA_LIGHT", "Idle", "xtra_light"),
+    ("LIGHT", "Light", "light"),
+    ("MEDIUM", "Jog", "medium"),
+    ("HEAVY", "Sprint", "heavy"),
+)
+# (folder, label, file-name word); "Heavily Injured" effort folders have no "Effort" in the reference.
+_EFFORT_INTENSITIES = (
+    ("EFFORTS/LIGHT", "Light", "effort_light"),
+    ("EFFORTS/HEAVY", "Heavy", "effort_heavy"),
+)
+# (label, file-name code)
+_TRANSITIONS = (("Heavy Medium", "H2M"), ("Medium Light", "M2L"))
+# Folder names that differ from "<health> Transition <label>" in the reference
+# ("Injured Transtions Heavy Medium", with the typo fixed but the plural kept).
+_TRANSITION_FOLDER_NAMES = {("Injured", "H2M"): "Injured Transitions Heavy Medium"}
+
+
+class BreathingError(ValueError):
+    """A problem with the request the user can fix; the message is shown as-is."""
+
+
+@dataclass(frozen=True)
+class BreathingCategory:
+    mode: str
+    name: str  # the category folder, and what the dialog lists: "Healthy Effort Heavy"
+    folder: str  # path under BREATHING: "EFFORTS/HEAVY"
+    health_word: str
+    kind: str  # "effort_heavy", "xtra_light", "H2M", ...
+    # Transitions only: the Weak ones use "_CROSS_in_01A" instead of "_Inhale_CROSS_01A".
+    in_out_after_character: bool = True
+
+    @property
+    def path(self) -> str:
+        return f"{TOP_FOLDER}/{self.folder}/{self.name}"
+
+    def stem(self, character: str, direction: str) -> str:
+        """Everything before the number, e.g. "vox_breath_default_effort_heavy_CROSS_in_"."""
+        character = character.strip().upper()
+        if self.in_out_after_character:
+            return f"vox_breath_{self.health_word}_{self.kind}_{character}_{direction}_"
+        word = "Inhale" if direction == IN else "Exhale"
+        return f"vox_breath_{self.health_word}_{self.kind}_{word}_{character}_"
+
+
+def _build_categories() -> tuple[BreathingCategory, ...]:
+    categories = []
+    for folder, label, kind in _BREATH_INTENSITIES:
+        for health in HEALTH_STATES:
+            categories.append(BreathingCategory(BREATH, f"{health} {label}", folder, _HEALTH_WORD[health], kind))
+    for folder, label, kind in _EFFORT_INTENSITIES:
+        for health in HEALTH_STATES:
+            name = f"{health} {label}" if health == "Heavily Injured" else f"{health} Effort {label}"
+            categories.append(BreathingCategory(EFFORT, name, folder, _HEALTH_WORD[health], kind))
+    for label, code in _TRANSITIONS:
+        for health in HEALTH_STATES:
+            categories.append(
+                BreathingCategory(
+                    TRANSITION,
+                    _TRANSITION_FOLDER_NAMES.get((health, code), f"{health} Transition {label}"),
+                    "TRANSITIONS",
+                    _TRANSITION_HEALTH_WORD[health],
+                    code,
+                    in_out_after_character=health == "Weak",
+                )
+            )
+    return tuple(categories)
+
+
+CATEGORIES = _build_categories()
+
+
+def categories_for(mode: str) -> list[BreathingCategory]:
+    return [category for category in CATEGORIES if category.mode == mode]
+
+
+def find_category(mode: str, name: str) -> BreathingCategory | None:
+    key = name.strip().lower()
+    return next((c for c in categories_for(mode) if c.name.lower() == key), None)
+
+
+def directions(choice: str, count: int) -> list[str]:
+    """The in/out direction of each of `count` items (timeline order) for a dialog choice."""
+    if choice == ALL_IN:
+        return [IN] * count
+    if choice == ALL_OUT:
+        return [OUT] * count
+    if choice in (COMBO_IN_FIRST, COMBO_OUT_FIRST):
+        first, second = (IN, OUT) if choice == COMBO_IN_FIRST else (OUT, IN)
+        return [first if index % 2 == 0 else second for index in range(count)]
+    raise BreathingError(f"Unknown direction choice {choice!r}.")
+
+
+def set_sizes(count: int, sets: int, per_set: int) -> list[int]:
+    """Items per transition set: `per_set` each, the last set takes whatever remains.
+
+    14 items, 3 sets of 4 -> [4, 4, 6]. Errors if the last set would be empty.
+    """
+    if sets < 1 or per_set < 1:
+        raise BreathingError("Sets and items per set must both be at least 1.")
+    needed = (sets - 1) * per_set + 1
+    if count < needed:
+        raise BreathingError(
+            f"{sets} sets of {per_set} need at least {needed} items (the last set takes what remains), "
+            f"but {count} are selected."
+        )
+    return [per_set] * (sets - 1) + [count - (sets - 1) * per_set]
+
+
+def set_letters(index: int) -> str:
+    """0 -> A, 25 -> Z. More than 26 items in one set is an error."""
+    if not 0 <= index < 26:
+        raise BreathingError("A transition set can have at most 26 items (A to Z).")
+    return chr(ord("A") + index)
+
+
+def _highest_number(prefix: str, existing_names: list[str], with_letter: bool) -> int:
+    """Highest number already used after `prefix` (0 if none), ignoring capitalization."""
+    tail = r"(\d+)[A-Za-z]+" if with_letter else r"(\d+)"
+    pattern = re.compile(re.escape(prefix) + tail, re.IGNORECASE)
+    numbers = [int(m.group(1)) for name in existing_names if (m := pattern.fullmatch(name.strip()))]
+    return max(numbers, default=0)
+
+
+def breath_names(
+    category: BreathingCategory, character: str, item_directions: list[str], existing_names: list[str]
+) -> list[str]:
+    """Breath/Effort region names, numbering each direction on from what's in the session."""
+    next_number = {}
+    names = []
+    for direction in item_directions:
+        prefix = f"{category.path}/{category.stem(character, direction)}"
+        if direction not in next_number:
+            next_number[direction] = _highest_number(prefix, existing_names, with_letter=False) + 1
+        names.append(f"{prefix}{next_number[direction]:02d}")
+        next_number[direction] += 1
+    return names
+
+
+def transition_names(
+    category: BreathingCategory,
+    character: str,
+    direction: str,
+    count: int,
+    sets: int,
+    per_set: int,
+    existing_names: list[str],
+) -> list[str]:
+    """Transition region names: sets 01A, 01B, ... continuing after the highest set in the session."""
+    prefix = f"{category.path}/{category.stem(character, direction)}"
+    first_set = _highest_number(prefix, existing_names, with_letter=True) + 1
+    names = []
+    for set_index, size in enumerate(set_sizes(count, sets, per_set)):
+        for item_index in range(size):
+            names.append(f"{prefix}{first_set + set_index:02d}{set_letters(item_index)}")
+    return names
+
+
+@dataclass
+class BreathingResult:
+    regions: list
+    names: list[str]
+    selected: int  # unmuted selected items
+    already_named_items: int = 0  # skipped: a region in this category's folder already covers them
+
+
+def run_breathing(
+    project,
+    category: BreathingCategory,
+    character: str,
+    direction_choice: str,
+    sets: int = 1,
+    per_set: int = 1,
+    existing_regions=None,
+) -> BreathingResult:
+    """One region per unmuted selected item (timeline order), named for this category.
+
+    Transitions take `direction_choice` ALL_IN or ALL_OUT (no combos) and are split
+    into sets; Breath/Effort ignore sets. existing_regions defaults to the project's
+    own regions (read from Reaper). Items already covered by a region in this
+    category's folder are skipped, like Name Regions does, so running it twice
+    doesn't name anything twice. Nothing is created if the request is invalid.
+    """
+    from tnm_vofx.region_tool import reaper_actions
+
+    if not character.strip():
+        raise BreathingError("Pick a Character.")
+    if existing_regions is None:
+        existing_regions = reaper_actions.read_existing_regions(project)
+    existing_names = [region.name for region in existing_regions]
+    selected = reaper_actions.get_unmuted_selected_items_sorted(project)
+    items = [item for item in selected if not reaper_actions.is_already_named(item, category.path, existing_regions)]
+    skipped = len(selected) - len(items)
+    if not items:
+        return BreathingResult([], [], len(selected), skipped)
+
+    if category.mode == TRANSITION:
+        if direction_choice not in (ALL_IN, ALL_OUT):
+            raise BreathingError("Transitions are all Inhale or all Exhale.")
+        direction = IN if direction_choice == ALL_IN else OUT
+        names = transition_names(category, character, direction, len(items), sets, per_set, existing_names)
+    else:
+        names = breath_names(category, character, directions(direction_choice, len(items)), existing_names)
+
+    assignments = [reaper_actions.RegionAssignment(item, name) for item, name in zip(items, names)]
+    regions = reaper_actions.create_regions(project, assignments)
+    return BreathingResult(regions, names, len(selected), skipped)

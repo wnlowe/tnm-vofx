@@ -19,6 +19,7 @@ from tnm_vofx.ptrpp.gui.converter_window import ConverterWindow
 from tnm_vofx.reaper_setup import secure_installed_runtime
 from tnm_vofx.reaper_setup_flow import ReaperSetupWindow
 from tnm_vofx.region_tool.bridge import TriggerBridge
+from tnm_vofx.region_tool.gui.breathing_dialog import BreathingDialog
 from tnm_vofx.region_tool.gui.floating_dialog import FloatingDialog
 from tnm_vofx.region_tool.gui.ingestion_dialog import IngestionDialog
 from tnm_vofx.region_tool.reaper_client import (
@@ -39,7 +40,12 @@ class TrayApp:
         self.app = app
         self.bridge = TriggerBridge()
         self.dialog = FloatingDialog(open_ingestion_dialog_callback=self.open_ingestion_dialog)
-        self.bridge.trigger_received.connect(self.dialog.open_for_current_project)
+        self.breathing_dialog = BreathingDialog(open_ingestion_dialog_callback=self.open_ingestion_dialog)
+        self._action_handlers = {
+            "regions": self.dialog.open_for_current_project,
+            "breathing": self.breathing_dialog.open_for_current_project,
+        }
+        self.bridge.trigger_received.connect(self._on_trigger)
 
         self.tray_icon = QSystemTrayIcon(app_icon(), app)
         self.tray_icon.setToolTip("tnm-vofx")
@@ -81,6 +87,13 @@ class TrayApp:
         self.connection_action.setText(
             "Reaper: connected" if connected else "Reaper: not connected (see Set up Reaper...)"
         )
+
+    def _on_trigger(self, action: str) -> None:
+        handler = self._action_handlers.get(action)
+        if handler is None:
+            logger.warning("No handler for trigger action %r", action)
+            return
+        handler()
 
     def open_ingestion_dialog(self) -> None:
         dialog = IngestionDialog()

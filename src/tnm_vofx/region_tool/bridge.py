@@ -10,4 +10,5 @@ from PySide6.QtCore import QObject, Signal
 
 
 class TriggerBridge(QObject):
-    trigger_received = Signal()
+    # Carries the action name (see server.ACTIONS), e.g. "regions" or "breathing".
+    trigger_received = Signal(str)

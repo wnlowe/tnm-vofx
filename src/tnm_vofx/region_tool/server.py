@@ -16,7 +16,7 @@ import socket
 import threading
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
 from tnm_vofx.region_tool.bridge import TriggerBridge
 
@@ -25,15 +25,27 @@ logger = logging.getLogger("tnm_vofx.region_tool.server")
 HOST = "127.0.0.1"
 PREFERRED_PORT = 8765
 
+# Reaper actions the app answers, one per Lua action script
+# (reaper_scripts/tnm_trigger_<name>_tool.lua posts to /trigger/<name>).
+ACTIONS = ("regions", "breathing")
+
 
 def create_app(bridge: TriggerBridge) -> FastAPI:
     app = FastAPI(title="tnm-vofx region tool")
 
+    @app.post("/trigger/{action}")
+    async def trigger_action(action: str) -> dict:
+        if action not in ACTIONS:
+            logger.warning("Unknown trigger action %r from Reaper", action)
+            raise HTTPException(status_code=404, detail=f"Unknown action {action!r}")
+        logger.info("Trigger received from Reaper: %s", action)
+        bridge.trigger_received.emit(action)
+        return {"status": "ok", "action": action}
+
     @app.post("/trigger")
     async def trigger() -> dict:
-        logger.info("Trigger received from Reaper")
-        bridge.trigger_received.emit()
-        return {"status": "ok"}
+        # The region tool's trigger script from before there were several actions.
+        return await trigger_action("regions")
 
     @app.get("/health")
     async def health() -> dict:

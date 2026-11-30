@@ -21,10 +21,11 @@ Either installs `uv` if it isn't already on your PATH, then installs the pinned
 Python version and every project dependency via `uv sync`. If you already have
 `uv`, you can skip straight to `uv sync`.
 
-**Using the packaged macOS app instead?** Quit Reaper, then choose **Set up
+**Using a packaged build instead?** Each GitHub release has a macOS Apple
+Silicon, a macOS Intel, and a Windows build. Quit Reaper, then choose **Set up
 Reaper...** from the tray menu. The app ships its own Python runtime with reapy
-for Reaper to load (extracted to `~/Library/Application Support/tnm-vofx/`), so
-nothing else needs installing.
+for Reaper to load (extracted to `~/Library/Application Support/tnm-vofx/` on
+macOS, `%APPDATA%\tnm-vofx\` on Windows), so nothing else needs installing.
 
 From source, one-time per machine, configure Reaper (bridges reapy for the tray app,
 and registers the Lua trigger script as a Reaper action -- no manual "Load
@@ -40,7 +41,8 @@ instead to point at it directly (works with Reaper open or closed). Run
 `uv run python scripts/setup_reaper.py --help` for details.
 
 Restart Reaper afterward, then in Reaper: **Actions > Show action list...**,
-search `tnm_trigger_region_tool`, and bind it to a toolbar button or shortcut.
+search `tnm_trigger`, and bind each action to a toolbar button or shortcut:
+`tnm_trigger_region_tool` (Name Regions) and `tnm_trigger_breathing_tool` (Breathing).
 
 ## Running
 

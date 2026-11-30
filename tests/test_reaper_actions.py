@@ -77,7 +77,7 @@ def test_sorts_chronologically_with_track_tiebreak():
 @pytest.mark.parametrize(
     ("category", "expected"),
     [
-        ("LightAttack", "LightAttack"),
+        ("Taunt", "Taunt"),
         ("HeavyMantleExit", "Mantle/HeavyExit"),  # the example from the spec
         ("HeavymantleExit", "Mantle/HeavyExit"),  # any capitalization
         ("MANTLE_EXIT", "Mantle/EXIT"),
@@ -97,16 +97,16 @@ def test_category_prefix(category, expected):
 
 def test_names_use_dlgids_then_missing_counted_from_one():
     # 8 items, 5 IDs: items 6-8 are MISSING_1..3.
-    names = region_names("LightAttack", ["A", "B", "C", "D", "E"], 8)
+    names = region_names("Taunt", ["A", "B", "C", "D", "E"], 8)
     assert names == [
-        "LightAttack/A",
-        "LightAttack/B",
-        "LightAttack/C",
-        "LightAttack/D",
-        "LightAttack/E",
-        "LightAttack/MISSING_1",
-        "LightAttack/MISSING_2",
-        "LightAttack/MISSING_3",
+        "Taunt/A",
+        "Taunt/B",
+        "Taunt/C",
+        "Taunt/D",
+        "Taunt/E",
+        "Taunt/MISSING_1",
+        "Taunt/MISSING_2",
+        "Taunt/MISSING_3",
     ]
 
 
@@ -115,19 +115,19 @@ def test_names_with_mantle_category_and_no_ids():
 
 
 def test_names_with_more_ids_than_items():
-    assert region_names("LightAttack", ["A", "B", "C"], 1) == ["LightAttack/A"]
+    assert region_names("Taunt", ["A", "B", "C"], 1) == ["Taunt/A"]
 
 
 def test_create_regions_spans_item_and_adds_master_to_matrix():
     item = FakeItem(position=10.0, length=4.0, muted=False, track_index=0)
     project = FakeProject([item])
 
-    regions = create_regions(project, [RegionAssignment(item=item, name="LightAttack/DLG_001")])
+    regions = create_regions(project, [RegionAssignment(item=item, name="Taunt/DLG_001")])
     assert len(regions) == 1
     region = regions[0]
     assert region.start == 10.0
     assert region.end == 14.0
-    assert region.name == "LightAttack/DLG_001"
+    assert region.name == "Taunt/DLG_001"
     assert region.rendered_tracks == ["MASTER"]
 
 
@@ -148,11 +148,11 @@ def test_every_unmuted_item_gets_a_region_even_without_ids():
 
 def test_run_reports_unused_ids():
     project = FakeProject([FakeItem(position=1.0, length=2.0, muted=False, track_index=0)])
-    result = run_region_naming(project, "LightAttack", ["A", "B", "C"], existing_regions=[])
-    assert [r.name for r in result.regions] == ["LightAttack/A"]
+    result = run_region_naming(project, "Taunt", ["A", "B", "C"], existing_regions=[])
+    assert [r.name for r in result.regions] == ["Taunt/A"]
     assert (result.named_from_sheet, result.missing, result.unused_dlgids) == (1, 0, 2)
 
 
 def test_nothing_selected_creates_nothing():
-    result = run_region_naming(FakeProject([]), "LightAttack", ["A"], existing_regions=[])
+    result = run_region_naming(FakeProject([]), "Taunt", ["A"], existing_regions=[])
     assert result.regions == [] and result.missing == 0

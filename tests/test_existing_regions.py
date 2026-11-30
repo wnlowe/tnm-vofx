@@ -37,35 +37,35 @@ def test_ids_already_in_session_are_skipped():
 
 def test_missing_numbers_continue_after_existing_ones_with_the_same_prefix():
     existing = [
-        ExistingRegion(50.0, 51.0, "LightAttack/MISSING_1"),
-        ExistingRegion(52.0, 53.0, "lightattack/missing_4"),
-        ExistingRegion(54.0, 55.0, "HeavyAttack/MISSING_9"),  # other category: doesn't count
+        ExistingRegion(50.0, 51.0, "Taunt/MISSING_1"),
+        ExistingRegion(52.0, 53.0, "taunt/missing_4"),
+        ExistingRegion(54.0, 55.0, "Celebrate/MISSING_9"),  # other category: doesn't count
     ]
-    result = run_region_naming(FakeProject(items_at(1, 2)), "LightAttack", [], existing_regions=existing)
-    assert names(result) == ["LightAttack/MISSING_5", "LightAttack/MISSING_6"]
+    result = run_region_naming(FakeProject(items_at(1, 2)), "Taunt", [], existing_regions=existing)
+    assert names(result) == ["Taunt/MISSING_5", "Taunt/MISSING_6"]
     assert result.first_missing == 5
 
 
 def test_items_already_covered_by_this_category_are_skipped():
     existing = [
-        ExistingRegion(1.0, 2.0, "LightAttack/DLG_001"),  # exactly item 1
-        ExistingRegion(1.5, 4.0005, "LightAttack/MISSING_1"),  # covers item 3 (within tolerance)
-        ExistingRegion(4.9, 6.1, "HeavyAttack/DLG_009"),  # item 5 covered, but by another category
+        ExistingRegion(1.0, 2.0, "Taunt/DLG_001"),  # exactly item 1
+        ExistingRegion(1.5, 4.0005, "Taunt/MISSING_1"),  # covers item 3 (within tolerance)
+        ExistingRegion(4.9, 6.1, "Celebrate/DLG_009"),  # item 5 covered, but by another category
     ]
     project = FakeProject(items_at(1, 2, 3, 5))
-    result = run_region_naming(project, "LightAttack", ["DLG_001", "DLG_002"], existing_regions=existing)
-    assert [(r.start, r.name) for r in result.regions] == [(5.0, "LightAttack/DLG_002")]
+    result = run_region_naming(project, "Taunt", ["DLG_001", "DLG_002"], existing_regions=existing)
+    assert [(r.start, r.name) for r in result.regions] == [(5.0, "Taunt/DLG_002")]
     assert result.selected == 4
     assert result.already_named_items == 3
 
 
 def test_running_twice_on_the_same_items_creates_nothing_new():
     project = FakeProject(items_at(1, 2, 3))
-    first = run_region_naming(project, "LightAttack", ["A", "B"], existing_regions=[])
-    assert names(first) == ["LightAttack/A", "LightAttack/B", "LightAttack/MISSING_1"]
+    first = run_region_naming(project, "Taunt", ["A", "B"], existing_regions=[])
+    assert names(first) == ["Taunt/A", "Taunt/B", "Taunt/MISSING_1"]
 
     existing = [ExistingRegion(r.start, r.end, r.name) for r in project.created_regions]
-    second = run_region_naming(project, "LightAttack", ["A", "B"], existing_regions=existing)
+    second = run_region_naming(project, "Taunt", ["A", "B"], existing_regions=existing)
     assert second.regions == []
     assert second.already_named_items == 3
     assert second.ids_in_session == ["A", "B"]
@@ -73,12 +73,12 @@ def test_running_twice_on_the_same_items_creates_nothing_new():
 
 def test_adding_more_items_later_continues_the_names():
     project = FakeProject(items_at(1, 2))
-    run_region_naming(project, "LightAttack", ["A"], existing_regions=[])  # A, MISSING_1
+    run_region_naming(project, "Taunt", ["A"], existing_regions=[])  # A, MISSING_1
     existing = [ExistingRegion(r.start, r.end, r.name) for r in project.created_regions]
 
     project.selected_items = items_at(1, 2, 7, 8)
-    result = run_region_naming(project, "LightAttack", ["A", "B"], existing_regions=existing)
-    assert names(result) == ["LightAttack/B", "LightAttack/MISSING_2"]
+    result = run_region_naming(project, "Taunt", ["A", "B"], existing_regions=existing)
+    assert names(result) == ["Taunt/B", "Taunt/MISSING_2"]
 
 
 def test_read_existing_regions_keeps_regions_only(monkeypatch):
@@ -88,7 +88,7 @@ def test_read_existing_regions_keeps_regions_only(monkeypatch):
     # (retval, proj, idx, isrgn, pos, rgnend, name, number), as Reaper returns them
     table = [
         (1, "P", 0, 0, 0.5, 0.0, "a marker", 1),
-        (1, "P", 1, 1, 1.0, 2.0, "LightAttack/A", 1),
+        (1, "P", 1, 1, 1.0, 2.0, "Taunt/A", 1),
         (1, "P", 2, 1, 3.0, 4.5, b"Mantle/Exit/B", 2),
     ]
     monkeypatch.setattr(reapy, "inside_reaper", contextlib.nullcontext)
@@ -100,7 +100,7 @@ def test_read_existing_regions_keeps_regions_only(monkeypatch):
         n_markers = 1
 
     assert read_existing_regions(Project()) == [
-        ExistingRegion(1.0, 2.0, "LightAttack/A"),
+        ExistingRegion(1.0, 2.0, "Taunt/A"),
         ExistingRegion(3.0, 4.5, "Mantle/Exit/B"),
     ]
 
@@ -109,3 +109,37 @@ def test_read_existing_regions_keeps_regions_only(monkeypatch):
 def test_region_name_parts(name, folder, tail):
     region = reaper_actions.ExistingRegion(0, 1, name)
     assert (region.folder, region.tail) == (folder, tail)
+
+
+def test_read_markers_keeps_markers_only(monkeypatch):
+    import reapy
+    from reapy import reascript_api
+
+    table = [
+        (1, "P", 0, 0, 0.5, 0.0, "Taunt", 1),
+        (1, "P", 1, 1, 1.0, 2.0, "Taunt/A", 1),
+        (1, "P", 2, 0, 3.0, 0.0, b"Heavy Exit", 2),
+    ]
+    monkeypatch.setattr(reapy, "inside_reaper", contextlib.nullcontext)
+    monkeypatch.setattr(reascript_api, "EnumProjectMarkers2", lambda proj, i, *_: table[i], raising=False)
+
+    class Project:
+        id = "P"
+        n_regions = 1
+        n_markers = 2
+
+    assert reaper_actions.read_markers(Project()) == [(0.5, "Taunt"), (3.0, "Heavy Exit")]
+
+
+def test_closest_marker_before_picks_the_last_one_at_or_before():
+    markers = [(5.0, "Later"), (1.0, "First"), (3.0, "Closest"), (3.5, "  ")]
+    assert reaper_actions.closest_marker_before(4.0, markers) == "Closest"
+    assert reaper_actions.closest_marker_before(5.0, markers) == "Later"  # exactly on the item counts
+    assert reaper_actions.closest_marker_before(0.5, markers) is None
+    assert reaper_actions.closest_marker_before(4.0, []) is None
+
+
+def test_first_selected_item_position_ignores_muted_items():
+    project = FakeProject([FakeItem(1.0, 1.0, True, 0), FakeItem(4.0, 1.0, False, 0), FakeItem(2.0, 1.0, False, 1)])
+    assert reaper_actions.first_selected_item_position(project) == 2.0
+    assert reaper_actions.first_selected_item_position(FakeProject([])) is None

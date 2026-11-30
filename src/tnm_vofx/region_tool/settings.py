@@ -24,12 +24,13 @@ import json
 from dataclasses import asdict, dataclass, replace
 
 from tnm_vofx.config.paths import app_data_dir
+from tnm_vofx.region_tool import reaper_actions
 
 EXT_STATE_SECTION = "tnm_vofx"
 EXT_STATE_KEY = "settings_json"
 GLOBAL_SETTINGS_FILENAME = "last_spreadsheet_settings.json"
 FOLDER_WORDS_FILENAME = "folder_words.json"
-DEFAULT_FOLDER_WORDS = ["Mantle"]
+DEFAULT_FOLDER_WORDS = list(reaper_actions.DEFAULT_FOLDER_WORDS)
 
 
 @dataclass

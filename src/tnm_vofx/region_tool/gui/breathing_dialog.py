@@ -1,0 +1,259 @@
+"""The floating, always-on-top Breathing dialog (breath / effort / transition) shown over Reaper.
+
+Opened by the tnm_trigger_breathing_tool Reaper action. Runs on the Qt main
+thread, so it's safe to call reapy directly here. Naming rules: breathing.py.
+"""
+
+import logging
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from tnm_vofx.region_tool import breathing, reaper_actions, spreadsheet
+from tnm_vofx.region_tool.gui.autocomplete_widget import AutocompleteField
+from tnm_vofx.region_tool.reaper_client import ReaperUnavailableError, current_project
+from tnm_vofx.region_tool.settings import load_project_settings, save_project_settings
+from tnm_vofx.theming.icons import phosphor_icon
+
+logger = logging.getLogger("tnm_vofx.region_tool.gui.breathing_dialog")
+
+_BREATH_DIRECTIONS = (
+    ("All In", breathing.ALL_IN),
+    ("All Out", breathing.ALL_OUT),
+    ("Combo, first is In", breathing.COMBO_IN_FIRST),
+    ("Combo, first is Out", breathing.COMBO_OUT_FIRST),
+)
+_TRANSITION_DIRECTIONS = (
+    ("All Inhale", breathing.ALL_IN),
+    ("All Exhale", breathing.ALL_OUT),
+)
+
+
+class BreathingDialog(QDialog):
+    def __init__(self, open_ingestion_dialog_callback, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Breathing")
+        self.setWindowFlags(
+            Qt.WindowType.Dialog
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.CustomizeWindowHint
+            | Qt.WindowType.WindowTitleHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        self._open_ingestion_dialog = open_ingestion_dialog_callback
+        self._project = None
+        self._sheet = None
+        self._settings = None
+        self._marker: str | None = None
+
+        self.status_label = QLabel(self)
+        self.status_label.setWordWrap(True)
+
+        self.mode_combo = QComboBox(self)
+        self.mode_combo.addItems(breathing.MODES)
+        self.mode_combo.currentTextChanged.connect(self._on_mode_changed)
+
+        self.character_field = AutocompleteField("Character")
+        self.category_field = AutocompleteField("Category")
+
+        self.direction_combo = QComboBox(self)
+
+        # Transitions only: how the selection is split into sets (01A, 01B, ... 02A, ...).
+        self.sets_spin = QSpinBox(self)
+        self.sets_spin.setRange(1, 99)
+        self.per_set_spin = QSpinBox(self)
+        self.per_set_spin.setRange(1, 26)
+        self.per_set_spin.setValue(4)
+        self.sets_row = QWidget(self)
+        sets_layout = QHBoxLayout(self.sets_row)
+        sets_layout.setContentsMargins(0, 0, 0, 0)
+        sets_layout.addWidget(QLabel("Sets", self.sets_row))
+        sets_layout.addWidget(self.sets_spin)
+        sets_layout.addSpacing(12)
+        sets_layout.addWidget(QLabel("Items per set", self.sets_row))
+        sets_layout.addWidget(self.per_set_spin)
+        sets_layout.addStretch(1)
+        self.sets_hint = QLabel("The last set takes whatever items remain.", self)
+        self.sets_hint.setWordWrap(True)
+
+        form = QFormLayout()
+        form.addRow("Mode", self.mode_combo)
+        form.addRow("Direction", self.direction_combo)
+
+        self.settings_button = QPushButton(self)
+        self.settings_button.setIcon(phosphor_icon("gear-six"))
+        self.settings_button.setToolTip("Configure spreadsheet")
+        self.settings_button.clicked.connect(self._open_ingestion_dialog)
+
+        self.confirm_button = QPushButton("Create Regions", self)
+        self.confirm_button.setObjectName("primary")
+        self.confirm_button.clicked.connect(self._on_confirm)
+
+        self.cancel_button = QPushButton("Cancel", self)
+        self.cancel_button.clicked.connect(self.reject)
+
+        button_row = QHBoxLayout()
+        button_row.addWidget(self.settings_button)
+        button_row.addStretch(1)
+        button_row.addWidget(self.cancel_button)
+        button_row.addWidget(self.confirm_button)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.status_label)
+        layout.addLayout(form)
+        layout.addWidget(self.character_field)
+        layout.addWidget(self.category_field)
+        layout.addWidget(self.sets_row)
+        layout.addWidget(self.sets_hint)
+        layout.addLayout(button_row)
+
+        self.setMinimumWidth(360)
+        self._on_mode_changed(self.mode_combo.currentText())
+
+    # -- opening -------------------------------------------------------------
+
+    def open_for_current_project(self) -> None:
+        """Called by the trigger: loads live project/settings/spreadsheet state, then shows."""
+        if self._load():
+            self._set_inputs_enabled(True)
+            self.status_label.setText("")
+            self.character_field.set_value(self._settings.last_character)
+            self._on_mode_changed(self.mode_combo.currentText())
+        else:
+            self._set_inputs_enabled(False)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _load(self) -> bool:
+        try:
+            self._project = current_project()
+        except ReaperUnavailableError:
+            self.status_label.setText("Reaper is not reachable. Make sure it's running.")
+            return False
+
+        self._settings = load_project_settings(self._project)
+        if not self._settings.is_configured():
+            self.status_label.setText(
+                "No spreadsheet configured for this project yet (it provides the Character list). "
+                "Click the gear icon to set one up."
+            )
+            return False
+        try:
+            self._sheet = spreadsheet.load_sheet(self._settings.spreadsheet_path, self._settings.sheet_name)
+        except Exception as exc:
+            logger.exception("Failed to load spreadsheet")
+            self.status_label.setText(f"Couldn't load spreadsheet: {exc}")
+            return False
+        self.character_field.set_candidates(spreadsheet.unique_values(self._sheet, self._settings.character_col))
+
+        try:
+            self._marker = reaper_actions.marker_before_selection(self._project)
+        except Exception:  # a suggestion is optional; never block the dialog over it
+            logger.warning("Couldn't read markers for the category suggestion", exc_info=True)
+            self._marker = None
+        return True
+
+    def _set_inputs_enabled(self, enabled: bool) -> None:
+        for widget in (
+            self.mode_combo,
+            self.direction_combo,
+            self.character_field,
+            self.category_field,
+            self.sets_row,
+            self.confirm_button,
+        ):
+            widget.setEnabled(enabled)
+
+    # -- mode ----------------------------------------------------------------
+
+    def _on_mode_changed(self, mode: str) -> None:
+        """Each mode has its own categories and direction choices; re-suggest the category from the marker."""
+        names = [category.name for category in breathing.categories_for(mode)]
+        self.category_field.set_candidates(names)
+        suggestion = reaper_actions.suggest_from_marker(self._marker, names)
+        logger.info("Breathing category suggestion (%s) from marker %r: %r", mode, self._marker, suggestion)
+        self.category_field.set_value(suggestion)
+
+        is_transition = mode == breathing.TRANSITION
+        self.direction_combo.clear()
+        for label, choice in _TRANSITION_DIRECTIONS if is_transition else _BREATH_DIRECTIONS:
+            self.direction_combo.addItem(label, choice)
+        self.sets_row.setVisible(is_transition)
+        self.sets_hint.setVisible(is_transition)
+
+    # -- confirm -------------------------------------------------------------
+
+    def _on_confirm(self) -> None:
+        mode = self.mode_combo.currentText()
+        character = self.character_field.value().strip()
+        category_name = self.category_field.value().strip()
+        if not character or not category_name:
+            QMessageBox.warning(self, "Breathing", "Pick both a Character and a Category.")
+            return
+        category = breathing.find_category(mode, category_name)
+        if category is None:
+            QMessageBox.warning(self, "Breathing", f'"{category_name}" isn\'t a {mode} category. Pick one from the list.')
+            return
+        if character not in spreadsheet.unique_values(self._sheet, self._settings.character_col):
+            answer = QMessageBox.question(
+                self,
+                "Breathing",
+                f'Character "{character}" isn\'t in the spreadsheet.\n\nCreate the regions anyway?',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+        try:
+            result = breathing.run_breathing(
+                self._project,
+                category,
+                character,
+                self.direction_combo.currentData(),
+                sets=self.sets_spin.value(),
+                per_set=self.per_set_spin.value(),
+            )
+        except breathing.BreathingError as exc:
+            QMessageBox.warning(self, "Breathing", str(exc))
+            return
+        except Exception as exc:
+            logger.exception("Breathing region creation failed")
+            QMessageBox.critical(self, "Breathing", f"Failed to create regions: {exc}")
+            return
+
+        if not result.selected:
+            QMessageBox.information(self, "Breathing", "No unmuted items are selected, so no regions were created.")
+            return
+
+        self._settings.last_character = character
+        save_project_settings(self._project, self._settings)
+
+        skipped = (
+            f"{result.already_named_items} selected item(s) already had a region in this category "
+            "and were skipped."
+            if result.already_named_items
+            else ""
+        )
+        if result.regions:
+            first, last = result.names[0].rpartition("/")[2], result.names[-1].rpartition("/")[2]
+            span = first if first == last else f"{first}\nto {last}"
+            message = f"Created {len(result.regions)} region(s) in {category.path}:\n\n{span}"
+            if skipped:
+                message += f"\n\n{skipped}"
+        else:
+            message = f"No regions were created. {skipped}"
+        QMessageBox.information(self, "Breathing", message)
+        self.accept()

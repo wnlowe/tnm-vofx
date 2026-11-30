@@ -15,10 +15,10 @@ class _Bridge:
 
     class _Signal:
         def __init__(self):
-            self.count = 0
+            self.actions = []
 
-        def emit(self):
-            self.count += 1
+        def emit(self, action):
+            self.actions.append(action)
 
     def __init__(self):
         self.trigger_received = self._Signal()
@@ -73,7 +73,7 @@ def test_server_runs_on_the_port_it_reports_even_when_preferred_is_taken():
                 if time.monotonic() > deadline:
                     raise
                 time.sleep(0.1)
-        assert bridge.trigger_received.count == 1
+        assert bridge.trigger_received.actions == ["regions"]
     finally:
         handle.stop()
         holder.close()
@@ -111,3 +111,17 @@ def test_clear_only_removes_our_own_port(fake_reaper_ext_state):
     assert fake_reaper_ext_state == {("tnm_vofx", "trigger_port"): "51234"}
     reaper_client.clear_trigger_port(51234)
     assert fake_reaper_ext_state == {}
+
+
+def test_each_action_has_its_own_route_and_unknown_ones_are_rejected():
+    from fastapi.testclient import TestClient
+
+    from tnm_vofx.region_tool.server import create_app
+
+    bridge = _Bridge()
+    client = TestClient(create_app(bridge))
+    assert client.post("/trigger/regions").status_code == 200
+    assert client.post("/trigger/breathing").status_code == 200
+    assert client.post("/trigger").status_code == 200  # older region trigger scripts
+    assert client.post("/trigger/nope").status_code == 404
+    assert bridge.trigger_received.actions == ["regions", "breathing", "regions"]

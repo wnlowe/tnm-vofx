@@ -13,8 +13,8 @@ MISSING_1, MISSING_2, ... Each name is prefixed with the category:
 
 The second form applies when the category contains a "folder word" (any
 capitalization) from the machine-wide list in Configure Spreadsheet -- by
-default just "Mantle". If several listed words appear, the first one in the
-list wins.
+default a list of action words (see DEFAULT_FOLDER_WORDS). If several listed
+words appear, the first one in the list wins.
 
 Regions already in the project are respected, so running the tool again (or on
 more items later) never repeats a name:
@@ -34,7 +34,34 @@ from dataclasses import dataclass, field
 logger = logging.getLogger("tnm_vofx.region_tool.reaper_actions")
 
 _SEPARATOR = r"[_\-\s]"
-DEFAULT_FOLDER_WORDS = ("Mantle",)
+# Default folder words, in priority order (first match wins). Longer words come
+# before words they contain ("JumpLand" before "Jump") so the longer one is found.
+DEFAULT_FOLDER_WORDS = (
+    "BodyFall",
+    "Build",
+    "BulletHitReact",
+    "GenericEffort",
+    "Grapple",
+    "JumpLand",
+    "Jump",
+    "Mantle",
+    "MeleeAttackExit",
+    "MeleeAttack",
+    "MeleeHitReact",
+    "PushLift",
+    "Throw",
+    "KillStealth",
+    "Death",
+    "Stabbed",
+    "Flesh",
+    "Armor",
+    "ExtraLight",
+    "Light",
+    "Medium",
+    "Heavy",
+    "Exhales",
+    "Exit",
+)
 
 
 # Region edges round-trip through Reaper as doubles; treat edges this close as equal.
@@ -64,20 +91,68 @@ class ExistingRegion:
         return self.name.rpartition("/")[2].strip().lower()
 
 
-def read_existing_regions(project) -> list[ExistingRegion]:
-    """All regions in the live project (start, end, name), read in one batch."""
+def _read_markers_and_regions(project) -> list[tuple[bool, float, float, str]]:
+    """Every marker and region in the live project as (is_region, start, end, name), read in one batch."""
     import reapy
     from reapy import reascript_api as RPR
 
-    regions = []
+    entries = []
     with reapy.inside_reaper():
         for index in range(project.n_regions + project.n_markers):
             # (retval, proj, idx, isrgn, pos, rgnend, name, number)
             info = RPR.EnumProjectMarkers2(project.id, index, 0, 0, 0, 0, 0)
-            if info[3]:
-                name = info[6].decode("utf-8", "replace") if isinstance(info[6], bytes) else str(info[6] or "")
-                regions.append(ExistingRegion(float(info[4]), float(info[5]), name))
-    return regions
+            name = info[6].decode("utf-8", "replace") if isinstance(info[6], bytes) else str(info[6] or "")
+            entries.append((bool(info[3]), float(info[4]), float(info[5]), name))
+    return entries
+
+
+def read_existing_regions(project) -> list[ExistingRegion]:
+    """All regions in the live project (start, end, name), read in one batch."""
+    return [
+        ExistingRegion(start, end, name)
+        for is_region, start, end, name in _read_markers_and_regions(project)
+        if is_region
+    ]
+
+
+def read_markers(project) -> list[tuple[float, str]]:
+    """All markers (not regions) in the live project as (position, name)."""
+    return [(start, name) for is_region, start, _end, name in _read_markers_and_regions(project) if not is_region]
+
+
+def closest_marker_before(position: float, markers: list[tuple[float, str]]) -> str | None:
+    """Name of the last marker at or before `position` (None if there isn't one).
+
+    A marker sitting exactly on the position counts. Markers with blank names are ignored.
+    """
+    eligible = [(pos, name) for pos, name in markers if pos <= position + _EDGE_TOLERANCE and name.strip()]
+    if not eligible:
+        return None
+    return max(eligible, key=lambda marker: marker[0])[1]
+
+
+def first_selected_item_position(project) -> float | None:
+    """Start of the earliest unmuted selected item (None if nothing unmuted is selected)."""
+    items = get_unmuted_selected_items_sorted(project)
+    return items[0].position if items else None
+
+
+def marker_before_selection(project) -> str | None:
+    """Name of the closest marker at or before the first unmuted selected item (None if none)."""
+    position = first_selected_item_position(project)
+    if position is None:
+        return None
+    return closest_marker_before(position, read_markers(project))
+
+
+def suggest_from_marker(marker: str | None, candidates: list[str]) -> str:
+    """The top fuzzy match for the marker's name among candidates ('' if none is close enough)."""
+    from tnm_vofx.region_tool.fuzzy import best_matches
+
+    if not marker:
+        return ""
+    matches = best_matches(marker, candidates, limit=1)
+    return matches[0] if matches else ""
 
 
 def category_prefix(category: str, folder_words=DEFAULT_FOLDER_WORDS) -> str:
