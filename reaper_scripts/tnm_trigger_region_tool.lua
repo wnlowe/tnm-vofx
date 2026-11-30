@@ -4,5 +4,5 @@
 -- toolbar button or keyboard shortcut. The work happens in the tnm-vofx app;
 -- see tnm_trigger_common.lua (must sit in the same folder).
 
-local script_dir = select(2, reaper.get_action_context()):match("^(.*[/\])")
+local script_dir = select(2, reaper.get_action_context()):match("^(.*[/\\])")
 dofile(script_dir .. "tnm_trigger_common.lua")("regions")
