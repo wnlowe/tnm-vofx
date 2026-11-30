@@ -22,10 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Apple Silicon (arm64). macos-15 rather than macos-latest: on 2026-11-30
-          # macos-latest arm64 jobs queued until GitHub cancelled them unclaimed.
+          # macos-latest is Apple Silicon (arm64).
           - target: macos-arm64
-            runner: macos-15
+            runner: macos-latest
             machine: arm64 # platform.machine() the runtime must report
             uv_platform: aarch64-apple-darwin # pick packages for MACOSX_DEPLOYMENT_TARGET, not the runner's macOS
           # Intel (x86_64) macOS runner.
