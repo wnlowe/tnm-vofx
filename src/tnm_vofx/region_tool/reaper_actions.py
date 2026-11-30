@@ -145,13 +145,16 @@ def marker_before_selection(project) -> str | None:
     return closest_marker_before(position, read_markers(project))
 
 
-def suggest_from_marker(marker: str | None, candidates: list[str]) -> str:
-    """The top fuzzy match for the marker's name among candidates ('' if none is close enough)."""
+def suggest_from_marker(marker: str | None, candidates: list[str], aliases: dict[str, str] | None = None) -> str:
+    """The top fuzzy match for the marker's name among candidates ('' if none is close enough).
+
+    aliases: extra names that find a candidate (see fuzzy.best_matches).
+    """
     from tnm_vofx.region_tool.fuzzy import best_matches
 
     if not marker:
         return ""
-    matches = best_matches(marker, candidates, limit=1)
+    matches = best_matches(marker, candidates, limit=1, aliases=aliases)
     return matches[0] if matches else ""
 
 

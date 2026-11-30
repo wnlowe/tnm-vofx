@@ -47,12 +47,12 @@ HEALTH_STATES = ("Healthy", "Weak", "Injured", "Heavily Injured")
 _HEALTH_WORD = {"Healthy": "default", "Weak": "weak", "Injured": "injured", "Heavily Injured": "Heavily_Injured"}
 _TRANSITION_HEALTH_WORD = {"Healthy": "Normal", "Weak": "weak", "Injured": "Injured", "Heavily Injured": "Heavily_Injured"}
 
-# (intensity folder, category label, file-name word)
+# (intensity folder, category label in the folder name, label the dialog shows, file-name word)
 _BREATH_INTENSITIES = (
-    ("EXTRA_LIGHT", "Idle", "xtra_light"),
-    ("LIGHT", "Light", "light"),
-    ("MEDIUM", "Jog", "medium"),
-    ("HEAVY", "Sprint", "heavy"),
+    ("EXTRA_LIGHT", "Idle", "Extra Light", "xtra_light"),
+    ("LIGHT", "Light", "Light", "light"),
+    ("MEDIUM", "Jog", "Medium", "medium"),
+    ("HEAVY", "Sprint", "Heavy", "heavy"),
 )
 # (folder, label, file-name word); "Heavily Injured" effort folders have no "Effort" in the reference.
 _EFFORT_INTENSITIES = (
@@ -73,12 +73,20 @@ class BreathingError(ValueError):
 @dataclass(frozen=True)
 class BreathingCategory:
     mode: str
-    name: str  # the category folder, and what the dialog lists: "Healthy Effort Heavy"
+    name: str  # the category folder: "Healthy Effort Heavy", "Healthy Idle"
     folder: str  # path under BREATHING: "EFFORTS/HEAVY"
     health_word: str
     kind: str  # "effort_heavy", "xtra_light", "H2M", ...
     # Transitions only: the Weak ones use "_CROSS_in_01A" instead of "_Inhale_CROSS_01A".
     in_out_after_character: bool = True
+    # What the dialog lists, when it differs from the folder ("Healthy Extra Light"
+    # for "Healthy Idle"). The folder name still finds it when searched or in a marker.
+    display_name: str = ""
+
+    @property
+    def label(self) -> str:
+        """The name the dialog shows."""
+        return self.display_name or self.name
 
     @property
     def path(self) -> str:
@@ -95,9 +103,13 @@ class BreathingCategory:
 
 def _build_categories() -> tuple[BreathingCategory, ...]:
     categories = []
-    for folder, label, kind in _BREATH_INTENSITIES:
+    for folder, label, shown, kind in _BREATH_INTENSITIES:
         for health in HEALTH_STATES:
-            categories.append(BreathingCategory(BREATH, f"{health} {label}", folder, _HEALTH_WORD[health], kind))
+            categories.append(
+                BreathingCategory(
+                    BREATH, f"{health} {label}", folder, _HEALTH_WORD[health], kind, display_name=f"{health} {shown}"
+                )
+            )
     for folder, label, kind in _EFFORT_INTENSITIES:
         for health in HEALTH_STATES:
             name = f"{health} {label}" if health == "Heavily Injured" else f"{health} Effort {label}"
@@ -125,8 +137,19 @@ def categories_for(mode: str) -> list[BreathingCategory]:
 
 
 def find_category(mode: str, name: str) -> BreathingCategory | None:
+    """The category with this dialog name or folder name (any capitalization)."""
     key = name.strip().lower()
-    return next((c for c in categories_for(mode) if c.name.lower() == key), None)
+    return next((c for c in categories_for(mode) if key in (c.label.lower(), c.name.lower())), None)
+
+
+def labels_for(mode: str) -> list[str]:
+    """What the dialog lists for a mode."""
+    return [category.label for category in categories_for(mode)]
+
+
+def search_aliases(mode: str) -> dict[str, str]:
+    """Folder names that aren't listed but should still find their category: {"Healthy Jog": "Healthy Medium"}."""
+    return {c.name: c.label for c in categories_for(mode) if c.name != c.label}
 
 
 def directions(choice: str, count: int) -> list[str]:

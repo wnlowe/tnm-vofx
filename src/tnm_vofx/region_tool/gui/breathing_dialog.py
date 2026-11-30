@@ -180,9 +180,10 @@ class BreathingDialog(QDialog):
 
     def _on_mode_changed(self, mode: str) -> None:
         """Each mode has its own categories and direction choices; re-suggest the category from the marker."""
-        names = [category.name for category in breathing.categories_for(mode)]
-        self.category_field.set_candidates(names)
-        suggestion = reaper_actions.suggest_from_marker(self._marker, names)
+        names = breathing.labels_for(mode)
+        aliases = breathing.search_aliases(mode)  # old names ("Healthy Jog") still find "Healthy Medium"
+        self.category_field.set_candidates(names, aliases)
+        suggestion = reaper_actions.suggest_from_marker(self._marker, names, aliases)
         logger.info("Breathing category suggestion (%s) from marker %r: %r", mode, self._marker, suggestion)
         self.category_field.set_value(suggestion)
 

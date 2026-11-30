@@ -204,3 +204,65 @@ def test_sets_apply_to_the_items_left_after_skipping():
     result = b.run_breathing(FakeProject(items(5)), category, "CROSS", b.ALL_IN, 2, 2, existing)
     assert result.already_named_items == 1
     assert [r.name.rpartition("_")[2] for r in result.regions] == ["02A", "02B", "03A", "03B"]
+
+
+# --- Breath mode shows Extra Light / Light / Medium / Heavy; folders keep Idle / Light / Jog / Sprint ---
+
+
+def test_breath_mode_lists_intensity_names_not_folder_names():
+    labels = b.labels_for(b.BREATH)
+    assert labels[:4] == ["Healthy Extra Light", "Weak Extra Light", "Injured Extra Light", "Heavily Injured Extra Light"]
+    assert {"Healthy Light", "Healthy Medium", "Heavily Injured Heavy"} <= set(labels)
+    assert not any(word in label for label in labels for word in ("Idle", "Jog", "Sprint"))
+
+
+@pytest.mark.parametrize(
+    ("shown", "folder"),
+    [("Healthy Extra Light", "EXTRA_LIGHT/Healthy Idle"), ("Weak Light", "LIGHT/Weak Light"),
+     ("Injured Medium", "MEDIUM/Injured Jog"), ("Heavily Injured Heavy", "HEAVY/Heavily Injured Sprint")],
+)
+def test_region_folders_and_files_keep_the_reference_names(shown, folder):
+    category = cat(b.BREATH, shown)
+    assert category.path == f"BREATHING/{folder}"
+    assert b.find_category(b.BREATH, category.name) is category  # the folder name finds it too
+
+
+def test_effort_and_transition_names_are_unchanged():
+    assert b.labels_for(b.EFFORT) == [c.name for c in b.categories_for(b.EFFORT)]
+    assert b.labels_for(b.TRANSITION) == [c.name for c in b.categories_for(b.TRANSITION)]
+    assert b.search_aliases(b.EFFORT) == {} and b.search_aliases(b.TRANSITION) == {}
+
+
+def test_old_names_find_the_new_ones_in_search_but_are_never_listed():
+    from tnm_vofx.region_tool.fuzzy import best_matches
+
+    labels, aliases = b.labels_for(b.BREATH), b.search_aliases(b.BREATH)
+    assert best_matches("Healthy Jog", labels, aliases=aliases)[0] == "Healthy Medium"
+    assert best_matches("weak sprint", labels, aliases=aliases)[0] == "Weak Heavy"
+    assert best_matches("Injured Idle", labels, aliases=aliases)[0] == "Injured Extra Light"
+    assert best_matches("Healthy Light", labels, aliases=aliases)[0] == "Healthy Light"
+    assert best_matches("Healthy Medium", labels, aliases=aliases)[0] == "Healthy Medium"
+    for query in ("", "Healthy Jog", "jog"):
+        assert set(best_matches(query, labels, aliases=aliases, limit=50)) <= set(labels)
+
+
+def test_markers_with_old_names_pre_fill_the_new_ones():
+    from tnm_vofx.region_tool.reaper_actions import suggest_from_marker
+
+    labels, aliases = b.labels_for(b.BREATH), b.search_aliases(b.BREATH)
+    assert suggest_from_marker("Healthy Jog", labels, aliases) == "Healthy Medium"
+    assert suggest_from_marker("Heavily Injured Sprint", labels, aliases) == "Heavily Injured Heavy"
+    assert suggest_from_marker("Weak Extra Light", labels, aliases) == "Weak Extra Light"
+
+
+def test_dialog_breath_mode_shows_new_names_and_old_marker_pre_fills(qtbot):
+    from tnm_vofx.region_tool.gui.breathing_dialog import BreathingDialog
+
+    dialog = BreathingDialog(open_ingestion_dialog_callback=lambda: None)
+    qtbot.addWidget(dialog)
+    dialog._marker = "Healthy Jog"
+    dialog.mode_combo.setCurrentText(b.EFFORT)
+    dialog.mode_combo.setCurrentText(b.BREATH)
+    assert dialog.category_field.value() == "Healthy Medium"
+    listed = [dialog.category_field.popup.item(i).text() for i in range(dialog.category_field.popup.count())]
+    assert "Healthy Medium" in listed and not any("Jog" in item for item in listed)

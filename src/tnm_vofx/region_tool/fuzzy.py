@@ -38,20 +38,40 @@ def best_matches(
     *,
     limit: int = DEFAULT_LIMIT,
     threshold: float = DEFAULT_THRESHOLD,
+    aliases: dict[str, str] | None = None,
 ) -> list[str]:
+    """The candidates that best match `query`, best first.
+
+    aliases maps extra names to a candidate: they're searched too but never
+    listed, so {"Healthy Jog": "Healthy Medium"} makes "jog" find "Healthy Medium".
+    """
     if not query.strip() or not candidates:
         return list(dict.fromkeys(candidates))[:limit]
+
+    listed = set(candidates)
+    # Every searchable name -> the candidate it stands for.
+    names = {candidate: candidate for candidate in candidates}
+    for alias, candidate in (aliases or {}).items():
+        if candidate in listed:
+            names.setdefault(alias, candidate)
 
     normalized_query = tokenize(query)
     # rapidfuzz's process.extract, given a {key: value} mapping as choices, returns
     # (value, score, key) tuples -- the key here is the original (un-normalized)
-    # candidate string, which is what we want to hand back to the UI.
-    normalized_candidates = {candidate: tokenize(candidate) for candidate in candidates}
+    # name, which maps back to the candidate we hand to the UI.
+    normalized_names = {name: tokenize(name) for name in names}
 
     scored = process.extract(
         normalized_query,
-        normalized_candidates,
+        normalized_names,
         scorer=_combined_score,
-        limit=limit,
+        limit=None,
     )
-    return [original_key for _value, score, original_key in scored if score >= threshold]
+    matches: list[str] = []
+    for _value, score, name in scored:  # best first: a candidate's first hit is its best
+        candidate = names[name]
+        if score >= threshold and candidate not in matches:
+            matches.append(candidate)
+            if len(matches) == limit:
+                break
+    return matches

@@ -17,6 +17,7 @@ class AutocompleteField(QWidget):
     def __init__(self, placeholder: str, candidates: list[str] | None = None, parent=None):
         super().__init__(parent)
         self._candidates: list[str] = candidates or []
+        self._aliases: dict[str, str] = {}
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -35,8 +36,10 @@ class AutocompleteField(QWidget):
 
         self._refresh_popup("")
 
-    def set_candidates(self, candidates: list[str]) -> None:
+    def set_candidates(self, candidates: list[str], aliases: dict[str, str] | None = None) -> None:
+        """aliases: extra searchable names for a candidate, never listed (see fuzzy.best_matches)."""
         self._candidates = candidates
+        self._aliases = aliases or {}
         self._refresh_popup(self.line_edit.text())
 
     def value(self) -> str:
@@ -51,7 +54,7 @@ class AutocompleteField(QWidget):
 
     def _refresh_popup(self, query: str) -> None:
         self.popup.clear()
-        matches = best_matches(query, self._candidates)
+        matches = best_matches(query, self._candidates, aliases=self._aliases)
         self.popup.addItems(matches)
 
     def _on_item_clicked(self, item) -> None:
