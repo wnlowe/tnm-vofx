@@ -47,7 +47,10 @@ def test_default_list(category, expected):
 
 
 def test_region_names_with_a_custom_list():
-    assert region_names("HeavyVaultExit", ["A"], 2, ["Vault"]) == ["Vault/HeavyExit/A", "Vault/HeavyExit/MISSING_1"]
+    assert region_names("Bob", "HeavyVaultExit", ["A"], 2, ["Vault"]) == [
+        "Vault/HeavyExit/A",
+        "Vault/HeavyExit/MISSING_Bob_HeavyVaultExit_1",
+    ]
 
 
 def test_clean_folder_words():

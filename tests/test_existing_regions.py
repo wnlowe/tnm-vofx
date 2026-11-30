@@ -28,32 +28,37 @@ def test_ids_already_in_session_are_skipped():
     ]
     project = FakeProject(items_at(1, 2, 3))
     result = run_region_naming(
-        project, "HeavyMantleExit", ["DLG_001", "DLG_002", "DLG_003", "DLG_004"], ["Mantle"], existing
+        project, "Bob", "HeavyMantleExit", ["DLG_001", "DLG_002", "DLG_003", "DLG_004"], ["Mantle"], existing
     )
-    assert names(result) == ["Mantle/HeavyExit/DLG_001", "Mantle/HeavyExit/DLG_003", "Mantle/HeavyExit/MISSING_1"]
+    assert names(result) == [
+        "Mantle/HeavyExit/DLG_001",
+        "Mantle/HeavyExit/DLG_003",
+        "Mantle/HeavyExit/MISSING_Bob_HeavyMantleExit_1",
+    ]
     assert result.ids_in_session == ["DLG_002", "DLG_004"]
     assert (result.named_from_sheet, result.missing, result.unused_dlgids) == (2, 1, 0)
 
 
 def test_missing_numbers_continue_after_existing_ones_with_the_same_prefix():
     existing = [
-        ExistingRegion(50.0, 51.0, "Taunt/MISSING_1"),
-        ExistingRegion(52.0, 53.0, "taunt/missing_4"),
-        ExistingRegion(54.0, 55.0, "Celebrate/MISSING_9"),  # other category: doesn't count
+        ExistingRegion(50.0, 51.0, "Taunt/MISSING_Bob_Taunt_1"),
+        ExistingRegion(52.0, 53.0, "taunt/missing_bob_taunt_4"),
+        ExistingRegion(54.0, 55.0, "Celebrate/MISSING_Bob_Celebrate_9"),  # other category: doesn't count
+        ExistingRegion(56.0, 57.0, "Taunt/MISSING_Ann_Taunt_7"),  # other character: doesn't count
     ]
-    result = run_region_naming(FakeProject(items_at(1, 2)), "Taunt", [], existing_regions=existing)
-    assert names(result) == ["Taunt/MISSING_5", "Taunt/MISSING_6"]
+    result = run_region_naming(FakeProject(items_at(1, 2)), "Bob", "Taunt", [], existing_regions=existing)
+    assert names(result) == ["Taunt/MISSING_Bob_Taunt_5", "Taunt/MISSING_Bob_Taunt_6"]
     assert result.first_missing == 5
 
 
 def test_items_already_covered_by_this_category_are_skipped():
     existing = [
         ExistingRegion(1.0, 2.0, "Taunt/DLG_001"),  # exactly item 1
-        ExistingRegion(1.5, 4.0005, "Taunt/MISSING_1"),  # covers item 3 (within tolerance)
+        ExistingRegion(1.5, 4.0005, "Taunt/MISSING_Bob_Taunt_1"),  # covers item 3 (within tolerance)
         ExistingRegion(4.9, 6.1, "Celebrate/DLG_009"),  # item 5 covered, but by another category
     ]
     project = FakeProject(items_at(1, 2, 3, 5))
-    result = run_region_naming(project, "Taunt", ["DLG_001", "DLG_002"], existing_regions=existing)
+    result = run_region_naming(project, "Bob", "Taunt", ["DLG_001", "DLG_002"], existing_regions=existing)
     assert [(r.start, r.name) for r in result.regions] == [(5.0, "Taunt/DLG_002")]
     assert result.selected == 4
     assert result.already_named_items == 3
@@ -61,11 +66,11 @@ def test_items_already_covered_by_this_category_are_skipped():
 
 def test_running_twice_on_the_same_items_creates_nothing_new():
     project = FakeProject(items_at(1, 2, 3))
-    first = run_region_naming(project, "Taunt", ["A", "B"], existing_regions=[])
-    assert names(first) == ["Taunt/A", "Taunt/B", "Taunt/MISSING_1"]
+    first = run_region_naming(project, "Bob", "Taunt", ["A", "B"], existing_regions=[])
+    assert names(first) == ["Taunt/A", "Taunt/B", "Taunt/MISSING_Bob_Taunt_1"]
 
     existing = [ExistingRegion(r.start, r.end, r.name) for r in project.created_regions]
-    second = run_region_naming(project, "Taunt", ["A", "B"], existing_regions=existing)
+    second = run_region_naming(project, "Bob", "Taunt", ["A", "B"], existing_regions=existing)
     assert second.regions == []
     assert second.already_named_items == 3
     assert second.ids_in_session == ["A", "B"]
@@ -73,12 +78,12 @@ def test_running_twice_on_the_same_items_creates_nothing_new():
 
 def test_adding_more_items_later_continues_the_names():
     project = FakeProject(items_at(1, 2))
-    run_region_naming(project, "Taunt", ["A"], existing_regions=[])  # A, MISSING_1
+    run_region_naming(project, "Bob", "Taunt", ["A"], existing_regions=[])  # A, MISSING_Bob_Taunt_1
     existing = [ExistingRegion(r.start, r.end, r.name) for r in project.created_regions]
 
     project.selected_items = items_at(1, 2, 7, 8)
-    result = run_region_naming(project, "Taunt", ["A", "B"], existing_regions=existing)
-    assert names(result) == ["Taunt/B", "Taunt/MISSING_2"]
+    result = run_region_naming(project, "Bob", "Taunt", ["A", "B"], existing_regions=existing)
+    assert names(result) == ["Taunt/B", "Taunt/MISSING_Bob_Taunt_2"]
 
 
 def test_read_existing_regions_keeps_regions_only(monkeypatch):

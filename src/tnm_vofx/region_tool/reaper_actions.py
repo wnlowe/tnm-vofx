@@ -6,10 +6,10 @@ stand-ins (see tests/test_reaper_actions.py) without a running Reaper.
 Every unmuted selected item gets a region spanning it, in timeline order. The
 names come from the spreadsheet's DLG IDs (rows matching Character+Category,
 in sheet order) for as long as there are IDs; the remaining items are named
-MISSING_1, MISSING_2, ... Each name is prefixed with the category:
+MISSING_<Character>_<Category>_1, _2, ... Each name is prefixed with the category:
 
-    <Category>/<DLG ID or MISSING_n>
-    <Word>/<Category without Word>/<DLG ID or MISSING_n>
+    <Category>/<DLG ID or MISSING_<Character>_<Category>_n>
+    <Word>/<Category without Word>/<DLG ID or MISSING_<Character>_<Category>_n>
 
 The second form applies when the category contains a "folder word" (any
 capitalization) from the machine-wide list in Configure Spreadsheet -- by
@@ -21,8 +21,8 @@ more items later) never repeats a name:
 
 - A DLG ID that already ends a region's name (DLG IDs are unique) is skipped;
   the items take the next unused IDs.
-- MISSING_n continues after the highest MISSING_n already used with the same
-  prefix.
+- The MISSING number continues after the highest one already used with the
+  same prefix, Character and Category.
 - An item already covered by a region with the same prefix is skipped: it
   doesn't get a second region.
 """
@@ -87,7 +87,7 @@ class ExistingRegion:
 
     @property
     def tail(self) -> str:
-        """The last part of the name, lowercased: the DLG ID or MISSING_n."""
+        """The last part of the name, lowercased: the DLG ID or MISSING_<Character>_<Category>_n."""
         return self.name.rpartition("/")[2].strip().lower()
 
 
@@ -218,14 +218,25 @@ def _remove_word(pattern: re.Pattern, category: str) -> str:
     return pattern.sub(tidy, category).strip("_- ")
 
 
+def missing_stem(character: str, category: str) -> str:
+    """The start of a MISSING name, before its number: "MISSING_<Character>_<Category>"."""
+    return f"MISSING_{character.strip()}_{category.strip()}"
+
+
 def region_names(
-    category: str, dlgids: list[str], count: int, folder_words=DEFAULT_FOLDER_WORDS, first_missing: int = 1
+    character: str,
+    category: str,
+    dlgids: list[str],
+    count: int,
+    folder_words=DEFAULT_FOLDER_WORDS,
+    first_missing: int = 1,
 ) -> list[str]:
-    """Names for `count` regions: DLG IDs while they last, then MISSING_<first_missing>, ..."""
+    """Names for `count` regions: DLG IDs while they last, then MISSING_<Character>_<Category>_<first_missing>, ..."""
     prefix = category_prefix(category, folder_words)
+    stem = missing_stem(character, category)
     names = []
     for index in range(count):
-        tail = dlgids[index] if index < len(dlgids) else f"MISSING_{index - len(dlgids) + first_missing}"
+        tail = dlgids[index] if index < len(dlgids) else f"{stem}_{index - len(dlgids) + first_missing}"
         names.append(f"{prefix}/{tail}")
     return names
 
@@ -236,13 +247,14 @@ def ids_already_used(dlgids: list[str], existing: list[ExistingRegion]) -> list[
     return [dlgid for dlgid in dlgids if dlgid.strip().lower() in used]
 
 
-def next_missing_number(prefix: str, existing: list[ExistingRegion]) -> int:
-    """1 + the highest MISSING_n already used under this prefix (1 if none)."""
+def next_missing_number(prefix: str, stem: str, existing: list[ExistingRegion]) -> int:
+    """1 + the highest <stem>_n already used under this prefix (1 if none)."""
     folder = prefix.strip().lower()
+    pattern = re.compile(rf"{re.escape(stem.strip().lower())}_(\d+)")
     numbers = [
         int(match.group(1))
         for region in existing
-        if region.folder == folder and (match := re.fullmatch(r"missing_(\d+)", region.tail))
+        if region.folder == folder and (match := pattern.fullmatch(region.tail))
     ]
     return max(numbers, default=0) + 1
 
@@ -270,10 +282,10 @@ def get_unmuted_selected_items_sorted(project) -> list:
 
 
 def assign_names(
-    items: list, category: str, dlgids: list[str], folder_words=DEFAULT_FOLDER_WORDS
+    items: list, character: str, category: str, dlgids: list[str], folder_words=DEFAULT_FOLDER_WORDS
 ) -> list[RegionAssignment]:
     """One assignment per item, in the given (chronological) order."""
-    names = region_names(category, dlgids, len(items), folder_words)
+    names = region_names(character, category, dlgids, len(items), folder_words)
     return [RegionAssignment(item=item, name=name) for item, name in zip(items, names)]
 
 
@@ -299,16 +311,17 @@ def create_regions(project, assignments: list[RegionAssignment]) -> list:
 class NamingResult:
     regions: list
     named_from_sheet: int  # regions that got a DLG ID
-    missing: int  # regions named MISSING_n
+    missing: int  # regions named MISSING_<Character>_<Category>_n
     unused_dlgids: int  # DLG IDs left over (more IDs than items)
     selected: int = 0  # unmuted selected items
     already_named_items: int = 0  # items skipped: a region with this prefix already covers them
     ids_in_session: list[str] = field(default_factory=list)  # DLG IDs skipped: already a region's name
-    first_missing: int = 1  # number of the first new MISSING_n
+    first_missing: int = 1  # number of the first new MISSING name
 
 
 def run_region_naming(
     project,
+    character: str,
     category: str,
     dlgids_in_spreadsheet_order: list[str],
     folder_words=DEFAULT_FOLDER_WORDS,
@@ -327,9 +340,9 @@ def run_region_naming(
     in_session = ids_already_used(dlgids_in_spreadsheet_order, existing_regions)
     in_session_keys = {dlgid.strip().lower() for dlgid in in_session}
     available = [dlgid for dlgid in dlgids_in_spreadsheet_order if dlgid.strip().lower() not in in_session_keys]
-    first_missing = next_missing_number(prefix, existing_regions)
+    first_missing = next_missing_number(prefix, missing_stem(character, category), existing_regions)
 
-    names = region_names(category, available, len(items), folder_words, first_missing)
+    names = region_names(character, category, available, len(items), folder_words, first_missing)
     regions = create_regions(project, [RegionAssignment(item, name) for item, name in zip(items, names)])
     named = min(len(items), len(available))
     return NamingResult(

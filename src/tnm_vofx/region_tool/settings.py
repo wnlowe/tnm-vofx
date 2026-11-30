@@ -30,6 +30,7 @@ EXT_STATE_SECTION = "tnm_vofx"
 EXT_STATE_KEY = "settings_json"
 GLOBAL_SETTINGS_FILENAME = "last_spreadsheet_settings.json"
 FOLDER_WORDS_FILENAME = "folder_words.json"
+CATEGORY_MAPPINGS_FILENAME = "category_mappings.json"
 DEFAULT_FOLDER_WORDS = list(reaper_actions.DEFAULT_FOLDER_WORDS)
 
 
@@ -114,6 +115,83 @@ def load_folder_words() -> list[str]:
 
 def save_folder_words(words: list[str]) -> None:
     _folder_words_path().write_text(json.dumps(clean_folder_words(words)), encoding="utf-8")
+
+
+# Category mappings: a marker name that means a differently named sheet
+# category, e.g. marker "Grapple Light" = sheet "Grapple Normal". The marker
+# name finds the sheet category in Name Regions; the DLG IDs always come from
+# the sheet category; folder_from picks which of the two names builds the region
+# folder and the MISSING name -- whether the category came from a marker or was
+# picked by hand. One machine-wide list, edited in Configure Spreadsheet.
+
+FOLDER_FROM_MARKER = "marker"
+FOLDER_FROM_SHEET = "sheet"
+
+
+@dataclass(frozen=True)
+class CategoryMapping:
+    marker: str
+    sheet: str
+    folder_from: str = FOLDER_FROM_MARKER
+
+    @property
+    def folder_name(self) -> str:
+        """The name the region folder and MISSING name are built from."""
+        return self.sheet if self.folder_from == FOLDER_FROM_SHEET else self.marker
+
+
+def clean_category_mappings(mappings) -> list[CategoryMapping]:
+    """Trimmed; rows missing either name dropped; one row per sheet category (ignoring case), first kept."""
+    cleaned: list[CategoryMapping] = []
+    for mapping in mappings:
+        if isinstance(mapping, dict):
+            mapping = CategoryMapping(
+                str(mapping.get("marker", "")),
+                str(mapping.get("sheet", "")),
+                str(mapping.get("folder_from", FOLDER_FROM_MARKER)),
+            )
+        marker, sheet = mapping.marker.strip(), mapping.sheet.strip()
+        folder_from = FOLDER_FROM_SHEET if mapping.folder_from == FOLDER_FROM_SHEET else FOLDER_FROM_MARKER
+        if marker and sheet and sheet.lower() not in (m.sheet.lower() for m in cleaned):
+            cleaned.append(CategoryMapping(marker, sheet, folder_from))
+    return cleaned
+
+
+def marker_aliases(mappings: list[CategoryMapping]) -> dict[str, str]:
+    """Marker name -> sheet category, for the Category field's search and the marker suggestion."""
+    return {mapping.marker: mapping.sheet for mapping in mappings}
+
+
+def mapping_for(category: str, mappings: list[CategoryMapping]) -> CategoryMapping | None:
+    """The mapping whose sheet category is `category` (ignoring case), or None."""
+    key = category.strip().lower()
+    return next((mapping for mapping in mappings if mapping.sheet.lower() == key), None)
+
+
+def naming_category(category: str, mappings: list[CategoryMapping]) -> str:
+    """The name regions for this sheet category are built from (the category itself if it isn't mapped)."""
+    mapping = mapping_for(category, mappings)
+    return mapping.folder_name if mapping else category
+
+
+def _category_mappings_path():
+    return app_data_dir() / CATEGORY_MAPPINGS_FILENAME
+
+
+def load_category_mappings() -> list[CategoryMapping]:
+    path = _category_mappings_path()
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return []
+    return clean_category_mappings(data) if isinstance(data, list) else []
+
+
+def save_category_mappings(mappings: list[CategoryMapping]) -> None:
+    data = [asdict(mapping) for mapping in clean_category_mappings(mappings)]
+    _category_mappings_path().write_text(json.dumps(data), encoding="utf-8")
 
 
 # Reading project data (ExtState) from a saved .rpp without opening it in Reaper,

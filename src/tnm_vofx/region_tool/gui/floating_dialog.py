@@ -20,8 +20,12 @@ from tnm_vofx.region_tool import reaper_actions, spreadsheet
 from tnm_vofx.region_tool.gui.autocomplete_widget import AutocompleteField
 from tnm_vofx.region_tool.reaper_client import ReaperUnavailableError, current_project
 from tnm_vofx.region_tool.settings import (
+    load_category_mappings,
     load_folder_words,
     load_project_settings,
+    mapping_for,
+    marker_aliases,
+    naming_category,
     save_project_settings,
 )
 from tnm_vofx.theming.icons import phosphor_icon
@@ -44,12 +48,19 @@ class FloatingDialog(QDialog):
         self._project = None
         self._sheet = None
         self._settings = None
+        self._mappings = []
 
         self.status_label = QLabel(self)
         self.status_label.setWordWrap(True)
 
         self.character_field = AutocompleteField("Character")
         self.category_field = AutocompleteField("Category")
+        self.category_field.line_edit.textChanged.connect(self._update_mapping_note)
+
+        # Shown when the category has a mapping: which name the region folder comes from.
+        self.mapping_note = QLabel(self)
+        self.mapping_note.setWordWrap(True)
+        self.mapping_note.setVisible(False)
 
         self.settings_button = QPushButton(self)
         self.settings_button.setIcon(phosphor_icon("gear-six"))
@@ -73,6 +84,7 @@ class FloatingDialog(QDialog):
         layout.addWidget(self.status_label)
         layout.addWidget(self.character_field)
         layout.addWidget(self.category_field)
+        layout.addWidget(self.mapping_note)
         layout.addLayout(button_row)
 
         self.setMinimumWidth(320)
@@ -115,7 +127,8 @@ class FloatingDialog(QDialog):
         self.status_label.setText("")
         self.character_field.set_candidates(spreadsheet.unique_values(self._sheet, self._settings.character_col))
         categories = spreadsheet.unique_values(self._sheet, self._settings.category_col)
-        self.category_field.set_candidates(categories)
+        self._mappings = load_category_mappings()
+        self.category_field.set_candidates(categories, marker_aliases(self._mappings))
         self.character_field.set_value(self._settings.last_character)
         self.category_field.set_value(self._suggested_category(categories))
 
@@ -130,9 +143,21 @@ class FloatingDialog(QDialog):
         except Exception:  # a suggestion is optional; never block the dialog over it
             logger.warning("Couldn't read markers for the category suggestion", exc_info=True)
             return ""
-        suggestion = reaper_actions.suggest_from_marker(marker, categories)
+        suggestion = reaper_actions.suggest_from_marker(marker, categories, marker_aliases(self._mappings))
         logger.info("Category suggestion from marker %r: %r", marker, suggestion)
         return suggestion
+
+    def _update_mapping_note(self, category: str) -> None:
+        mapping = mapping_for(category, self._mappings)
+        if mapping is None:
+            self.mapping_note.setVisible(False)
+            return
+        prefix = reaper_actions.category_prefix(mapping.folder_name, load_folder_words())
+        self.mapping_note.setText(
+            f'Mapped from marker "{mapping.marker}": DLG IDs from "{mapping.sheet}", '
+            f"regions named {prefix}/..."
+        )
+        self.mapping_note.setVisible(True)
 
     def _set_inputs_enabled(self, enabled: bool) -> None:
         self.character_field.setEnabled(enabled)
@@ -147,9 +172,11 @@ class FloatingDialog(QDialog):
             return
 
         folder_words = load_folder_words()
+        # A mapped category names its regions after the marker or sheet name, as the mapping says.
+        name = naming_category(category, self._mappings)
 
         # The category becomes part of every region name, so a typo would quietly
-        # produce "<typo>/MISSING_1"...: confirm values that aren't in the sheet.
+        # produce "<typo>/MISSING_..._1"...: confirm values that aren't in the sheet.
         unknown = [
             f'{label} "{value}"'
             for label, value, column in (
@@ -163,7 +190,8 @@ class FloatingDialog(QDialog):
                 self,
                 "Name Regions",
                 f"{' and '.join(unknown)} isn't in the spreadsheet, so every region would be named "
-                f"{reaper_actions.category_prefix(category, folder_words)}/MISSING_n.\n\nCreate the regions anyway?",
+                f"{reaper_actions.category_prefix(name, folder_words)}/"
+                f"{reaper_actions.missing_stem(character, name)}_n.\n\nCreate the regions anyway?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -180,7 +208,7 @@ class FloatingDialog(QDialog):
         )
 
         try:
-            result = reaper_actions.run_region_naming(self._project, category, dlgids, folder_words)
+            result = reaper_actions.run_region_naming(self._project, character, name, dlgids, folder_words)
         except Exception as exc:
             logger.exception("Region creation failed")
             QMessageBox.critical(self, "Name Regions", f"Failed to create regions: {exc}")
@@ -210,7 +238,8 @@ class FloatingDialog(QDialog):
             message += f"\nSkipped (already in the session): {shown}"
         if result.missing:
             last = result.first_missing + result.missing - 1
-            names = f"MISSING_{last}" if result.missing == 1 else f"MISSING_{result.first_missing} to MISSING_{last}"
+            stem = reaper_actions.missing_stem(character, name)
+            names = f"{stem}_{last}" if result.missing == 1 else f"{stem}_{result.first_missing} to {stem}_{last}"
             message += f"\n{result.missing} had no DLG ID left in the spreadsheet and were named {names}."
         if result.unused_dlgids:
             message += f"\n{result.unused_dlgids} DLG ID(s) for this Character and Category weren't used."

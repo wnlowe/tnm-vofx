@@ -97,25 +97,28 @@ def test_category_prefix(category, expected):
 
 def test_names_use_dlgids_then_missing_counted_from_one():
     # 8 items, 5 IDs: items 6-8 are MISSING_1..3.
-    names = region_names("Taunt", ["A", "B", "C", "D", "E"], 8)
+    names = region_names("Bob", "Taunt", ["A", "B", "C", "D", "E"], 8)
     assert names == [
         "Taunt/A",
         "Taunt/B",
         "Taunt/C",
         "Taunt/D",
         "Taunt/E",
-        "Taunt/MISSING_1",
-        "Taunt/MISSING_2",
-        "Taunt/MISSING_3",
+        "Taunt/MISSING_Bob_Taunt_1",
+        "Taunt/MISSING_Bob_Taunt_2",
+        "Taunt/MISSING_Bob_Taunt_3",
     ]
 
 
 def test_names_with_mantle_category_and_no_ids():
-    assert region_names("HeavyMantleExit", [], 2) == ["Mantle/HeavyExit/MISSING_1", "Mantle/HeavyExit/MISSING_2"]
+    assert region_names("Bob", "HeavyMantleExit", [], 2) == [
+        "Mantle/HeavyExit/MISSING_Bob_HeavyMantleExit_1",
+        "Mantle/HeavyExit/MISSING_Bob_HeavyMantleExit_2",
+    ]
 
 
 def test_names_with_more_ids_than_items():
-    assert region_names("Taunt", ["A", "B", "C"], 1) == ["Taunt/A"]
+    assert region_names("Bob", "Taunt", ["A", "B", "C"], 1) == ["Taunt/A"]
 
 
 def test_create_regions_spans_item_and_adds_master_to_matrix():
@@ -136,23 +139,23 @@ def test_every_unmuted_item_gets_a_region_even_without_ids():
     muted = FakeItem(position=0.5, length=1.0, muted=True, track_index=0)
     project = FakeProject([*items, muted])
 
-    result = run_region_naming(project, "HeavyMantleExit", ["DLG_1"], existing_regions=[])
+    result = run_region_naming(project, "Bob", "HeavyMantleExit", ["DLG_1"], existing_regions=[])
 
     assert [(r.start, r.name) for r in result.regions] == [
         (1.0, "Mantle/HeavyExit/DLG_1"),
-        (2.0, "Mantle/HeavyExit/MISSING_1"),
-        (3.0, "Mantle/HeavyExit/MISSING_2"),
+        (2.0, "Mantle/HeavyExit/MISSING_Bob_HeavyMantleExit_1"),
+        (3.0, "Mantle/HeavyExit/MISSING_Bob_HeavyMantleExit_2"),
     ]
     assert (result.named_from_sheet, result.missing, result.unused_dlgids) == (1, 2, 0)
 
 
 def test_run_reports_unused_ids():
     project = FakeProject([FakeItem(position=1.0, length=2.0, muted=False, track_index=0)])
-    result = run_region_naming(project, "Taunt", ["A", "B", "C"], existing_regions=[])
+    result = run_region_naming(project, "Bob", "Taunt", ["A", "B", "C"], existing_regions=[])
     assert [r.name for r in result.regions] == ["Taunt/A"]
     assert (result.named_from_sheet, result.missing, result.unused_dlgids) == (1, 0, 2)
 
 
 def test_nothing_selected_creates_nothing():
-    result = run_region_naming(FakeProject([]), "Taunt", ["A"], existing_regions=[])
+    result = run_region_naming(FakeProject([]), "Bob", "Taunt", ["A"], existing_regions=[])
     assert result.regions == [] and result.missing == 0

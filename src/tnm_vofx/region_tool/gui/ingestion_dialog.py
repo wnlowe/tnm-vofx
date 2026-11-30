@@ -8,11 +8,14 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
     QMessageBox,
     QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -21,17 +24,27 @@ from tnm_vofx.region_tool import spreadsheet
 from tnm_vofx.region_tool.reaper_client import ReaperUnavailableError, current_project
 from tnm_vofx.region_tool.settings import (
     DEFAULT_FOLDER_WORDS,
+    FOLDER_FROM_MARKER,
+    FOLDER_FROM_SHEET,
+    CategoryMapping,
     ProjectSettings,
+    clean_category_mappings,
     clean_folder_words,
+    load_category_mappings,
     load_folder_words,
     load_global_settings,
     load_project_settings,
+    save_category_mappings,
     save_folder_words,
     save_global_settings,
     save_project_settings,
 )
 
 logger = logging.getLogger("tnm_vofx.region_tool.gui.ingestion_dialog")
+
+# Category mapping table columns, and the "Folder from" choices (label, stored value).
+_MARKER_COL, _SHEET_COL, _FOLDER_COL = 0, 1, 2
+_FOLDER_CHOICES = (("Marker name", FOLDER_FROM_MARKER), ("Sheet category", FOLDER_FROM_SHEET))
 
 
 class IngestionDialog(QDialog):
@@ -86,6 +99,7 @@ class IngestionDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(self._build_folder_words())
+        layout.addWidget(self._build_category_mappings())
         layout.addWidget(self.status_label)
         layout.addLayout(button_row)
 
@@ -271,11 +285,93 @@ class IngestionDialog(QDialog):
             self.folder_words_list.clear()
             self.folder_words_list.addItems(DEFAULT_FOLDER_WORDS)
 
+    # -- category mappings (machine-wide) ---------------------------------------
+
+    def _build_category_mappings(self) -> QWidget:
+        """Editor for marker name -> sheet category pairs, each with where its region folder comes from."""
+        box = QWidget(self)
+        heading = QLabel("<b>Category mappings</b> (this computer, all projects)", box)
+        explanation = QLabel(
+            "A marker name that means a differently named sheet category, e.g. Grapple Light → Grapple "
+            "Normal. The marker finds the sheet category and the DLG IDs come from the sheet. "
+            '"Folder from" picks which name the region folder and MISSING names are built from.',
+            box,
+        )
+        explanation.setWordWrap(True)
+
+        self.mappings_table = QTableWidget(0, 3, box)
+        self.mappings_table.setHorizontalHeaderLabels(["Marker name", "Sheet category", "Folder from"])
+        self.mappings_table.verticalHeader().setVisible(False)
+        header = self.mappings_table.horizontalHeader()
+        header.setSectionResizeMode(_MARKER_COL, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(_SHEET_COL, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(_FOLDER_COL, QHeaderView.ResizeMode.ResizeToContents)
+        self.mappings_table.setMaximumHeight(130)
+        for mapping in load_category_mappings():
+            self._add_mapping_row(mapping)
+
+        add_button = QPushButton("Add", box)
+        add_button.clicked.connect(self._on_add_mapping)
+        remove_button = QPushButton("Remove", box)
+        remove_button.clicked.connect(self._remove_mapping)
+
+        button_row = QHBoxLayout()
+        button_row.addWidget(add_button)
+        button_row.addStretch(1)
+        button_row.addWidget(remove_button)
+
+        column = QVBoxLayout(box)
+        column.setContentsMargins(0, 8, 0, 0)
+        column.addWidget(heading)
+        column.addWidget(explanation)
+        column.addWidget(self.mappings_table)
+        column.addLayout(button_row)
+        return box
+
+    def _add_mapping_row(self, mapping: CategoryMapping) -> int:
+        row = self.mappings_table.rowCount()
+        self.mappings_table.insertRow(row)
+        self.mappings_table.setItem(row, _MARKER_COL, QTableWidgetItem(mapping.marker))
+        self.mappings_table.setItem(row, _SHEET_COL, QTableWidgetItem(mapping.sheet))
+        folder_combo = QComboBox(self.mappings_table)
+        for label, value in _FOLDER_CHOICES:
+            folder_combo.addItem(label, value)
+        folder_combo.setCurrentIndex(max(folder_combo.findData(mapping.folder_from), 0))
+        self.mappings_table.setCellWidget(row, _FOLDER_COL, folder_combo)
+        return row
+
+    def _on_add_mapping(self) -> None:
+        row = self._add_mapping_row(CategoryMapping("", ""))
+        self.mappings_table.setCurrentCell(row, _MARKER_COL)
+        self.mappings_table.editItem(self.mappings_table.item(row, _MARKER_COL))
+
+    def _remove_mapping(self) -> None:
+        row = self.mappings_table.currentRow()
+        if row >= 0:
+            self.mappings_table.removeRow(row)
+
+    def category_mappings(self) -> list[CategoryMapping]:
+        """The table's rows as typed (blank rows included; saving cleans them)."""
+        mappings = []
+        for row in range(self.mappings_table.rowCount()):
+            marker = self.mappings_table.item(row, _MARKER_COL)
+            sheet = self.mappings_table.item(row, _SHEET_COL)
+            folder_combo = self.mappings_table.cellWidget(row, _FOLDER_COL)
+            mappings.append(
+                CategoryMapping(
+                    marker.text() if marker else "",
+                    sheet.text() if sheet else "",
+                    folder_combo.currentData() if folder_combo else FOLDER_FROM_MARKER,
+                )
+            )
+        return mappings
+
     # -- save ----------------------------------------------------------------
 
     def _on_save(self) -> None:
         # Machine-wide, independent of the project: saved even if the rest can't be.
         save_folder_words(clean_folder_words(self.folder_words()))
+        save_category_mappings(clean_category_mappings(self.category_mappings()))
 
         if self._df is None:
             QMessageBox.warning(self, "Configure Spreadsheet", "Pick a spreadsheet first.")
