@@ -12,8 +12,9 @@ on:
       - ".github/scripts/**"
   workflow_dispatch:
 
+# write: each build job creates or adds to this run's GitHub release.
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -193,50 +194,9 @@ jobs:
           path: dist/tnm-vofx-${{ matrix.target }}.zip
           if-no-files-found: error
 
-  # One release per run with all three builds; only when every build succeeded.
-  # Tagged with the pyproject version plus the run number (e.g. v0.1.0-build.12)
-  # so tags never collide.
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: release
-          merge-multiple: true
-
-      - name: Publish GitHub Release
+      # Straight into this run's release (created by whichever build finishes
+      # first), so a slow runner doesn't hold up the other downloads.
+      - name: Add to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          ls -l release
-          VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
-          TAG="v${VERSION}-build.${GITHUB_RUN_NUMBER}"
-          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
-          tnm-vofx ${VERSION}, from commit ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}.
-
-          | Computer | Download |
-          | --- | --- |
-          | Mac with Apple Silicon (M1 or later) | \`tnm-vofx-macos-arm64.zip\` |
-          | Mac with an Intel processor | \`tnm-vofx-macos-x86_64.zip\` |
-          | Windows (64-bit) | \`tnm-vofx-windows-x64.zip\` |
-
-          **Mac install:** unzip and move \`tnm-vofx.app\` to Applications. The app is unsigned:
-          right-click it and choose **Open** the first time.
-
-          **Windows install:** unzip the \`tnm-vofx\` folder somewhere permanent (e.g. your Documents)
-          and run \`tnm-vofx.exe\`. It's unsigned, so SmartScreen may warn: choose **More info > Run anyway**.
-
-          **First-time Reaper setup:** quit Reaper, then choose **Set up Reaper...** from the tnm-vofx
-          icon (menu bar on Mac, system tray on Windows).
-          EOF
-          gh release create "$TAG" release/*.zip \
-            --target "$GITHUB_SHA" \
-            --title "tnm-vofx ${VERSION} (build ${GITHUB_RUN_NUMBER})" \
-            --notes-file "$RUNNER_TEMP/release-notes.md" \
-            --generate-notes
+        run: bash .github/scripts/publish_release.sh "dist/tnm-vofx-${{ matrix.target }}.zip"
