@@ -111,13 +111,16 @@ jobs:
           tar -xzf build/reaper-python.tar.gz -C "$TMP/rt"
           export EXPECTED_PREFIX=$(nativepath "$TMP/rt/reaper-python")
 
-          LIB=$(ls "$TMP"/rt/reaper-python/lib/libpython3*.dylib "$TMP"/rt/reaper-python/python3[0-9]*.dll 2>/dev/null | head -1)
+          # find, not ls: each OS has only one of the two names, and a failing ls would end the step.
+          # python3[0-9]*.dll skips the python3.dll stable-ABI stub.
+          LIB=$(find "$TMP/rt/reaper-python" -maxdepth 2 -type f \( -name 'libpython3*.dylib' -o -name 'python3[0-9]*.dll' \) | sort | head -1)
           [ -n "$LIB" ] || { echo "no libpython in the runtime"; exit 1; }
           echo "Library: $LIB"
           if command -v lipo >/dev/null; then lipo -archs "$LIB"; fi
 
-          clang -o "$TMP/embed_check" .github/scripts/embed_check.c
-          "$TMP/embed_check" "$(nativepath "$LIB")" "
+          if [ "$RUNNER_OS" = "Windows" ]; then EXE=.exe; else EXE=""; fi
+          clang -o "$TMP/embed_check$EXE" .github/scripts/embed_check.c
+          "$TMP/embed_check$EXE" "$(nativepath "$LIB")" "
           import os, sys, platform, importlib.util
           print('prefix:', sys.prefix, sys.version, platform.machine())
           norm = lambda p: os.path.normcase(os.path.realpath(p))
