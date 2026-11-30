@@ -71,6 +71,22 @@ class BreathingError(ValueError):
 
 
 @dataclass(frozen=True)
+class HealthWord:
+    """A health state and its words in file names (Breath/Effort and Transitions spell them differently)."""
+
+    name: str  # "Healthy"
+    breath_word: str  # "default"
+    transition_word: str  # "Normal"
+    built_in: bool = False
+
+
+CORE_HEALTH_WORDS = tuple(
+    HealthWord(health, _HEALTH_WORD[health], _TRANSITION_HEALTH_WORD[health], built_in=True)
+    for health in HEALTH_STATES
+)
+
+
+@dataclass(frozen=True)
 class BreathingCategory:
     mode: str
     name: str  # the category folder: "Healthy Effort Heavy", "Healthy Idle"
@@ -82,6 +98,8 @@ class BreathingCategory:
     # What the dialog lists, when it differs from the folder ("Healthy Extra Light"
     # for "Healthy Idle"). The folder name still finds it when searched or in a marker.
     display_name: str = ""
+    # Added to this project in the category editor (see breathing_custom.py), not built in.
+    custom: bool = False
 
     @property
     def label(self) -> str:
@@ -132,24 +150,45 @@ def _build_categories() -> tuple[BreathingCategory, ...]:
 CATEGORIES = _build_categories()
 
 
-def categories_for(mode: str) -> list[BreathingCategory]:
-    return [category for category in CATEGORIES if category.mode == mode]
+def _built_in_folders() -> tuple[str, ...]:
+    """Every folder under BREATHING the built-in categories use, parents included, parents first."""
+    folders: list[str] = []
+    for category in CATEGORIES:
+        parts = category.folder.split("/")
+        for depth in range(1, len(parts) + 1):
+            folder = "/".join(parts[:depth])
+            if folder not in folders:
+                folders.append(folder)
+    return tuple(folders)
 
 
-def find_category(mode: str, name: str) -> BreathingCategory | None:
+BUILT_IN_FOLDERS = _built_in_folders()
+
+# `custom` below is a breathing_custom.BreathingCustom (a project's added categories), or None for built-ins only.
+
+
+def all_categories(custom=None) -> tuple[BreathingCategory, ...]:
+    return CATEGORIES + (tuple(custom.breathing_categories()) if custom is not None else ())
+
+
+def categories_for(mode: str, custom=None) -> list[BreathingCategory]:
+    return [category for category in all_categories(custom) if category.mode == mode]
+
+
+def find_category(mode: str, name: str, custom=None) -> BreathingCategory | None:
     """The category with this dialog name or folder name (any capitalization)."""
     key = name.strip().lower()
-    return next((c for c in categories_for(mode) if key in (c.label.lower(), c.name.lower())), None)
+    return next((c for c in categories_for(mode, custom) if key in (c.label.lower(), c.name.lower())), None)
 
 
-def labels_for(mode: str) -> list[str]:
+def labels_for(mode: str, custom=None) -> list[str]:
     """What the dialog lists for a mode."""
-    return [category.label for category in categories_for(mode)]
+    return [category.label for category in categories_for(mode, custom)]
 
 
-def search_aliases(mode: str) -> dict[str, str]:
+def search_aliases(mode: str, custom=None) -> dict[str, str]:
     """Folder names that aren't listed but should still find their category: {"Healthy Jog": "Healthy Medium"}."""
-    return {c.name: c.label for c in categories_for(mode) if c.name != c.label}
+    return {c.name: c.label for c in categories_for(mode, custom) if c.name != c.label}
 
 
 def directions(choice: str, count: int) -> list[str]:

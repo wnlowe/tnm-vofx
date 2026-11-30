@@ -115,6 +115,29 @@ def read_existing_regions(project) -> list[ExistingRegion]:
     ]
 
 
+def rename_regions(project, renames: dict[str, str]) -> int:
+    """Rename every region called a key of `renames` to its value, as one undo step. Returns how many."""
+    import reapy
+    from reapy import reascript_api as RPR
+
+    renamed = 0
+    with reapy.inside_reaper():
+        RPR.Undo_BeginBlock2(project.id)
+        try:
+            for index in range(project.n_regions + project.n_markers):
+                # (retval, proj, idx, isrgn, pos, rgnend, name, number, color)
+                info = RPR.EnumProjectMarkers3(project.id, index, 0, 0, 0, 0, 0, 0)
+                name = info[6].decode("utf-8", "replace") if isinstance(info[6], bytes) else str(info[6] or "")
+                new_name = renames.get(name)
+                if info[3] and new_name and new_name != name:
+                    RPR.SetProjectMarkerByIndex2(project.id, index, True, info[4], info[5], info[7], new_name, info[8], 0)
+                    renamed += 1
+                    logger.info("Renamed region %r -> %r", name, new_name)
+        finally:
+            RPR.Undo_EndBlock2(project.id, "Rename breathing regions", -1)
+    return renamed
+
+
 def read_markers(project) -> list[tuple[float, str]]:
     """All markers (not regions) in the live project as (position, name)."""
     return [(start, name) for is_region, start, _end, name in _read_markers_and_regions(project) if not is_region]

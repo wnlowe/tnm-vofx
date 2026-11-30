@@ -114,3 +114,48 @@ def load_folder_words() -> list[str]:
 
 def save_folder_words(words: list[str]) -> None:
     _folder_words_path().write_text(json.dumps(clean_folder_words(words)), encoding="utf-8")
+
+
+# Reading project data (ExtState) from a saved .rpp without opening it in Reaper,
+# e.g. to import another project's Breathing categories. Reaper saves it as:
+#
+#   <EXTSTATE
+#     <TNM_VOFX
+#       SETTINGS_JSON '{"spreadsheet_path": ...}'
+#     >
+#   >
+#
+# Section and key are uppercased; a value with spaces or quotes is wrapped in
+# whichever of " ' ` it doesn't contain.
+
+
+def _rpp_value(text: str) -> str:
+    """The first token of a .rpp line remainder, unquoted."""
+    text = text.strip()
+    if not text:
+        return ""
+    if text[0] in "\"'`":
+        end = text.find(text[0], 1)
+        return text[1:end] if end != -1 else text[1:]
+    return text.split()[0]
+
+
+def read_rpp_ext_state(path, section: str, key: str) -> str:
+    """The project data value saved in a .rpp file under section/key ('' if there isn't one)."""
+    from pathlib import Path
+
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    section, key = section.upper(), key.upper()
+    blocks: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("<"):
+            blocks.append(stripped[1:].split(" ", 1)[0].upper())
+        elif stripped == ">":
+            if blocks:
+                blocks.pop()
+        elif len(blocks) == 3 and blocks[1] == "EXTSTATE" and blocks[2] == section:
+            name, _, rest = stripped.partition(" ")
+            if name.upper() == key:
+                return _rpp_value(rest)
+    return ""

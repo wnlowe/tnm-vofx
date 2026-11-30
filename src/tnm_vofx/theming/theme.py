@@ -77,6 +77,31 @@ def build_stylesheet() -> str:
         color: {colors.WHITE};
     }}
 
+    QTreeWidget {{
+        border: 1px solid {colors.GRAY_LIGHT};
+        background-color: {colors.WHITE};
+        outline: 0;
+    }}
+
+    QTreeWidget::item:selected {{
+        background-color: {colors.PINK};
+        color: {colors.WHITE};
+    }}
+
+    /* The QWidget rule above stops Qt drawing check boxes, so draw them here. */
+    QCheckBox::indicator, QListWidget::indicator, QTreeWidget::indicator {{
+        width: 12px;
+        height: 12px;
+        border: 1px solid {colors.GRAY_MID};
+        border-radius: 2px;
+        background-color: {colors.WHITE};
+    }}
+
+    QCheckBox::indicator:checked, QListWidget::indicator:checked, QTreeWidget::indicator:checked {{
+        background-color: {colors.PINK};
+        border: 1px solid {colors.PINK};
+    }}
+
     QComboBox {{
         border: 1px solid {colors.GRAY_LIGHT};
         border-radius: 4px;

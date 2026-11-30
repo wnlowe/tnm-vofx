@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from tnm_vofx.region_tool import breathing, reaper_actions, spreadsheet
+from tnm_vofx.region_tool.breathing_custom import BreathingCustom, load_breathing_custom
 from tnm_vofx.region_tool.gui.autocomplete_widget import AutocompleteField
 from tnm_vofx.region_tool.reaper_client import ReaperUnavailableError, current_project
 from tnm_vofx.region_tool.settings import load_project_settings, save_project_settings
@@ -56,6 +57,7 @@ class BreathingDialog(QDialog):
         self._sheet = None
         self._settings = None
         self._marker: str | None = None
+        self._custom = BreathingCustom()  # categories etc. added to this project (saved in the .rpp)
 
         self.status_label = QLabel(self)
         self.status_label.setWordWrap(True)
@@ -96,6 +98,10 @@ class BreathingDialog(QDialog):
         self.settings_button.setToolTip("Configure spreadsheet")
         self.settings_button.clicked.connect(self._open_ingestion_dialog)
 
+        self.categories_button = QPushButton("Categories...", self)
+        self.categories_button.setToolTip("Add folders, categories and health words to this project")
+        self.categories_button.clicked.connect(self._open_category_editor)
+
         self.confirm_button = QPushButton("Create Regions", self)
         self.confirm_button.setObjectName("primary")
         self.confirm_button.clicked.connect(self._on_confirm)
@@ -105,6 +111,7 @@ class BreathingDialog(QDialog):
 
         button_row = QHBoxLayout()
         button_row.addWidget(self.settings_button)
+        button_row.addWidget(self.categories_button)
         button_row.addStretch(1)
         button_row.addWidget(self.cancel_button)
         button_row.addWidget(self.confirm_button)
@@ -132,6 +139,8 @@ class BreathingDialog(QDialog):
             self._on_mode_changed(self.mode_combo.currentText())
         else:
             self._set_inputs_enabled(False)
+        # Editing categories only needs the project, not the spreadsheet.
+        self.categories_button.setEnabled(self._project is not None)
         self.show()
         self.raise_()
         self.activateWindow()
@@ -140,8 +149,10 @@ class BreathingDialog(QDialog):
         try:
             self._project = current_project()
         except ReaperUnavailableError:
+            self._project = None
             self.status_label.setText("Reaper is not reachable. Make sure it's running.")
             return False
+        self._custom = load_breathing_custom(self._project)
 
         self._settings = load_project_settings(self._project)
         if not self._settings.is_configured():
@@ -180,8 +191,8 @@ class BreathingDialog(QDialog):
 
     def _on_mode_changed(self, mode: str) -> None:
         """Each mode has its own categories and direction choices; re-suggest the category from the marker."""
-        names = breathing.labels_for(mode)
-        aliases = breathing.search_aliases(mode)  # old names ("Healthy Jog") still find "Healthy Medium"
+        names = breathing.labels_for(mode, self._custom)
+        aliases = breathing.search_aliases(mode, self._custom)  # old names ("Healthy Jog") find "Healthy Medium"
         self.category_field.set_candidates(names, aliases)
         suggestion = reaper_actions.suggest_from_marker(self._marker, names, aliases)
         logger.info("Breathing category suggestion (%s) from marker %r: %r", mode, self._marker, suggestion)
@@ -194,6 +205,29 @@ class BreathingDialog(QDialog):
         self.sets_row.setVisible(is_transition)
         self.sets_hint.setVisible(is_transition)
 
+    # -- category editor -----------------------------------------------------
+
+    def _open_category_editor(self) -> None:
+        from tnm_vofx.region_tool.gui.breathing_categories_dialog import (
+            BreathingCategoriesDialog,
+        )
+
+        if self._project is None:
+            return
+        try:
+            region_names = [region.name for region in reaper_actions.read_existing_regions(self._project)]
+        except Exception:  # renaming existing regions is optional; editing still works without it
+            logger.warning("Couldn't read regions for the category editor", exc_info=True)
+            region_names = None
+        editor = BreathingCategoriesDialog(self._project, self._custom, region_names, self)
+        if editor.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._custom = editor.custom
+        typed = self.category_field.value()
+        mode = self.mode_combo.currentText()
+        self.category_field.set_candidates(breathing.labels_for(mode, self._custom), breathing.search_aliases(mode, self._custom))
+        self.category_field.set_value(typed)
+
     # -- confirm -------------------------------------------------------------
 
     def _on_confirm(self) -> None:
@@ -203,7 +237,7 @@ class BreathingDialog(QDialog):
         if not character or not category_name:
             QMessageBox.warning(self, "Breathing", "Pick both a Character and a Category.")
             return
-        category = breathing.find_category(mode, category_name)
+        category = breathing.find_category(mode, category_name, self._custom)
         if category is None:
             QMessageBox.warning(self, "Breathing", f'"{category_name}" isn\'t a {mode} category. Pick one from the list.')
             return
