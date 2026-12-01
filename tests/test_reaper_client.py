@@ -1,7 +1,8 @@
 """connect() against a fake Reaper web interface (no live Reaper needed)."""
 
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -11,9 +12,10 @@ from tnm_vofx.region_tool import reaper_client
 class FakeReaper:
     """Serves reapy's ext-state GETs and action triggers like Reaper's web interface."""
 
-    def __init__(self, ext_state, starts_bridge=True):
+    def __init__(self, ext_state, starts_bridge=True, action_delay=0.0):
         self.ext_state = dict(ext_state)
         self.starts_bridge = starts_bridge
+        self.action_delay = action_delay  # Reaper answers an action only after running it
         self.actions_run = []
         fake = self
 
@@ -25,6 +27,7 @@ class FakeReaper:
                     body = f"EXTSTATE\treapy\t{key}\t{fake.ext_state.get(key, '')}\n"
                 else:
                     fake.actions_run.append(path)
+                    time.sleep(fake.action_delay)
                     if fake.starts_bridge:
                         fake.ext_state["server_port"] = "2306"
                     body = ""
@@ -35,7 +38,7 @@ class FakeReaper:
             def log_message(self, *args):
                 pass
 
-        self.server = HTTPServer(("localhost", 0), Handler)
+        self.server = ThreadingHTTPServer(("localhost", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.base_url = f"http://localhost:{self.server.server_port}/_/"
 
@@ -47,8 +50,8 @@ class FakeReaper:
 def fake_reaper(monkeypatch):
     created = []
 
-    def make(ext_state, starts_bridge=True):
-        fake = FakeReaper(ext_state, starts_bridge)
+    def make(ext_state, starts_bridge=True, action_delay=0.0):
+        fake = FakeReaper(ext_state, starts_bridge, action_delay)
         created.append(fake)
         monkeypatch.setattr(reaper_client, "_BASE_URL", fake.base_url)
         return fake
@@ -89,3 +92,26 @@ def test_bridge_already_running_just_reconnects(fake_reaper):
     fake = fake_reaper({"activate_reapy_server": '"_RSabc"', "server_port": "2306"})
     assert reaper_client.connection_problem() is None
     assert fake.actions_run == []
+
+
+def test_slow_answer_to_the_bridge_action_still_connects(fake_reaper):
+    # Reaper answers the action request only once the script has run, which can
+    # take longer than the request's 1 s timeout the first time it loads Python.
+    fake = fake_reaper({"activate_reapy_server": '"_RSabc"'}, action_delay=1.5)
+    assert reaper_client.connection_problem(bridge_timeout=3.0) is None
+    assert fake.actions_run == ["_RSabc"]
+
+
+def test_no_answer_to_the_bridge_action_gives_a_reason(fake_reaper):
+    fake_reaper({"activate_reapy_server": '"_RSabc"'}, starts_bridge=False, action_delay=1.5)
+    problem = reaper_client.connection_problem(bridge_timeout=0.5)
+    assert "didn't start the reapy bridge script" in problem
+
+
+def test_current_project_turns_unexpected_errors_into_unavailable(monkeypatch):
+    def broken(*args, **kwargs):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(reaper_client, "connect", broken)
+    with pytest.raises(reaper_client.ReaperUnavailableError, match="TimeoutError"):
+        reaper_client.current_project()

@@ -90,16 +90,26 @@ def connect(bridge_timeout: float = BRIDGE_START_TIMEOUT, start_bridge: bool = T
             )
         action = json.loads(action) if action.startswith('"') else action
         logger.info("Starting reapy bridge in Reaper (action %s)", action)
-        request.urlopen(_BASE_URL + action, timeout=1).close()
+        try:
+            request.urlopen(_BASE_URL + action, timeout=1).close()
+        except OSError as exc:
+            # Reaper answers only once the action has run, which can take a while
+            # the first time it loads Python: keep waiting for the bridge below.
+            logger.info("Reaper hasn't answered the bridge action yet (%r); waiting", exc)
         deadline = time.monotonic() + bridge_timeout
         while not server_port and time.monotonic() < deadline:
             time.sleep(0.1)
-            server_port = _ext_state("server_port")
+            try:
+                server_port = _ext_state("server_port")
+            except OSError:  # Reaper busy running the action: try again until the deadline
+                pass
         if not server_port:
             raise ReaperUnavailableError(
-                "Reaper didn't start the reapy bridge script, so Reaper probably isn't loading "
-                "Python. In Reaper, check Settings > Plug-ins > ReaScript: Python should show "
-                "as enabled with the library Set up Reaper configured."
+                "Reaper didn't start the reapy bridge script. If Reaper is showing a message "
+                "(for example that a script can't be found), close it and run Set up Reaper again "
+                "with Reaper closed. Otherwise Reaper probably isn't loading Python: in Reaper, "
+                "check Settings > Plug-ins > ReaScript: Python should show as enabled with the "
+                "library Set up Reaper configured."
             )
 
     with warnings.catch_warnings():
@@ -168,7 +178,13 @@ def current_project() -> "reapy.Project":
     (the FastAPI trigger handler, in particular) must catch this and surface a
     clear error rather than let it propagate into Qt code.
     """
-    connect()
+    try:
+        connect()
+    except ReaperUnavailableError:
+        raise
+    except Exception as exc:
+        logger.exception("Unexpected error connecting to Reaper")
+        raise ReaperUnavailableError(f"Unexpected error connecting to Reaper: {exc!r}") from exc
     try:
         project = reapy.Project()
         _ = project.name  # force a round trip now so failures surface here, not later

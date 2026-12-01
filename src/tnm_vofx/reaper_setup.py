@@ -141,6 +141,19 @@ def _kb_line_path(resource_path: str | Path, raw: str) -> Path:
     return path
 
 
+def _usable_file(path: Path) -> bool:
+    """Whether path is a file this account can see.
+
+    Paths in reaper-kb.ini may come from another machine or user account (copied
+    Reaper settings). Under another account's home folder, is_file() raises
+    PermissionError instead of returning False; treat that as missing too.
+    """
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def _same_path(a: Path, b: Path) -> bool:
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
@@ -204,7 +217,7 @@ def register_lua_action(resource_path: str | Path, script_path: str | Path) -> s
         line_path = _kb_line_path(resource_path, m.group(5))
         if _same_path(line_path, script_path):
             exact_code = exact_code or m.group(3)
-        elif _same_name(line_path, script_path) and not line_path.is_file():
+        elif _same_name(line_path, script_path) and not _usable_file(line_path):
             # The same script at a path that no longer exists: Reaper settings
             # copied from another machine or user account, or an old install
             # location. Point it here, keeping its action id, so shortcuts bound
@@ -509,7 +522,7 @@ def _registered_script(resource_path: Path, filename: str) -> Path | None:
         if m:
             path = _kb_line_path(resource_path, m.group(5))
             if path.name == filename:
-                if path.is_file():
+                if _usable_file(path):
                     return path
                 found = found or path
     return found
@@ -530,7 +543,7 @@ def check_setup(
     config = Config(str(ini))
     section = config["reaper"] if config.has_section("reaper") else {}
     lib = Path(section.get("pythonlibpath64", "")) / section.get("pythonlibdll64", "")
-    python_ok = section.get("reascript") == "1" and lib.is_file()
+    python_ok = section.get("reascript") == "1" and _usable_file(lib)
     items.append(CheckItem(python_ok, "Python enabled in Reaper", str(lib) if python_ok else f"Library not found: {lib}"))
     items.append(CheckItem(web_interface_exists(str(resource_path), REAPY_WEB_PORT), "reapy web interface"))
 
@@ -541,9 +554,9 @@ def check_setup(
         path = _registered_script(resource_path, filename)
         if path is None:
             items.append(CheckItem(False, label, "Not in reaper-kb.ini. Run Setup again."))
-        elif not path.is_file():
+        elif not _usable_file(path):
             items.append(CheckItem(False, label, f"Registered, but the file is missing: {path}"))
-        elif filename != "activate_reapy_server.py" and not (path.parent / TRIGGER_COMMON_SCRIPT.name).is_file():
+        elif filename != "activate_reapy_server.py" and not _usable_file(path.parent / TRIGGER_COMMON_SCRIPT.name):
             items.append(CheckItem(False, label, f"{TRIGGER_COMMON_SCRIPT.name} is missing next to it. Run Setup again."))
         else:
             items.append(CheckItem(True, label, str(path)))

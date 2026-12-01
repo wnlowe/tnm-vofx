@@ -429,3 +429,35 @@ def test_file_errors_name_the_file_and_say_what_to_do():
     assert message.startswith("Permission denied: /x/REAPER/reaper-kb.ini\n")
     assert "Run Setup again" in message
     assert describe_file_error(OSError("disk full")) == "disk full"
+
+
+def test_stale_entry_in_an_unreadable_home_folder_is_repointed(tmp_path, monkeypatch):
+    # Another account's home folder on this Mac: looking inside raises
+    # PermissionError instead of saying the file isn't there.
+    import pathlib
+
+    resource = tmp_path / "REAPER"
+    resource.mkdir()
+    (resource / "reaper.ini").write_text("[reaper]\ncsurf_cnt=0\n", encoding="utf-8")
+    script = tmp_path / "rt" / "activate_reapy_server.py"
+    script.parent.mkdir()
+    script.write_text("#", encoding="utf-8")
+    stale = tmp_path / "other-user" / "activate_reapy_server.py"
+    kb = resource / "reaper-kb.ini"
+    kb.write_text(f'SCR 4 0 RSstale "Custom: activate_reapy_server.py" "{stale}"\n', encoding="utf-8")
+
+    real_is_file = pathlib.Path.is_file
+
+    def is_file(self, *args, **kwargs):
+        if "other-user" in str(self):
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_is_file(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "is_file", is_file)
+
+    status = {i.label: i for i in check_setup(resource, reaper_running=False, connected=False)}
+    assert status["reapy bridge action"].ok is False
+    assert register_lua_action(resource, script) == '"_RSstale"'
+    assert kb.read_text(encoding="utf-8").splitlines() == [
+        f'SCR 4 0 RSstale "Custom: activate_reapy_server.py" {script.resolve()}'
+    ]
