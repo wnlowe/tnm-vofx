@@ -145,6 +145,10 @@ def _same_path(a: Path, b: Path) -> bool:
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
+def _same_name(a: Path, b: Path) -> bool:
+    return os.path.normcase(a.name) == os.path.normcase(b.name)
+
+
 def find_registered_action(resource_path: str | Path, script_path: str | Path) -> str | None:
     """Action id of script_path in reaper-kb.ini, or None if it isn't registered."""
     ini_file = Path(resource_path) / "reaper-kb.ini"
@@ -190,16 +194,33 @@ def register_lua_action(resource_path: str | Path, script_path: str | Path) -> s
     def line_for(flags: str, section: str, code: str, description: str) -> str:
         return f"SCR {flags} {section} {code} {description} {path_token}"
 
+    exact_code = None
+    repointed_code = None
+    changed = False
     for i, line in enumerate(lines):
         m = _SCR_LINE.match(line)
-        if not (m and _same_path(_kb_line_path(resource_path, m.group(5)), script_path)):
+        if not m:
             continue
-        code = m.group(3)
-        if m.group(5) == path_token:
-            return f'"_{code.lstrip("_")}"'
-        lines[i] = line_for(m.group(1), m.group(2), code, m.group(4))
+        line_path = _kb_line_path(resource_path, m.group(5))
+        if _same_path(line_path, script_path):
+            exact_code = exact_code or m.group(3)
+        elif _same_name(line_path, script_path) and not line_path.is_file():
+            # The same script at a path that no longer exists: Reaper settings
+            # copied from another machine or user account, or an old install
+            # location. Point it here, keeping its action id, so shortcuts bound
+            # to it and any stale id elsewhere (e.g. ext state) run this copy.
+            repointed_code = repointed_code or m.group(3)
+        else:
+            continue
+        if m.group(5) != path_token:
+            lines[i] = line_for(m.group(1), m.group(2), m.group(3), m.group(4))
+            changed = True
+
+    if changed:
         _backup_kb_ini(ini_file)
         ini_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    code = exact_code or repointed_code
+    if code:
         return f'"_{code.lstrip("_")}"'
 
     _backup_kb_ini(ini_file)
@@ -474,17 +495,24 @@ class CheckItem:
 
 
 def _registered_script(resource_path: Path, filename: str) -> Path | None:
-    """Path of the registered script with this filename in reaper-kb.ini, if any."""
+    """Path of the registered script with this filename in reaper-kb.ini, if any.
+
+    Prefers an entry whose file exists, so a leftover entry for a missing copy
+    doesn't hide a working one.
+    """
     ini_file = resource_path / "reaper-kb.ini"
     if not ini_file.is_file():
         return None
+    found = None
     for line in ini_file.read_text(encoding="utf-8", errors="replace").splitlines():
         m = _SCR_LINE.match(line)
         if m:
             path = _kb_line_path(resource_path, m.group(5))
             if path.name == filename:
-                return path
-    return None
+                if path.is_file():
+                    return path
+                found = found or path
+    return found
 
 
 def check_setup(

@@ -236,6 +236,70 @@ def test_old_unquoted_entry_is_repaired_keeping_action_id(tmp_path):
     ]
 
 
+def test_stale_entry_from_another_user_is_repointed(tmp_path):
+    # Reaper settings copied from another machine: the bridge action points at
+    # that user's home folder, which doesn't exist here.
+    resource = tmp_path / "REAPER"
+    resource.mkdir()
+    script = tmp_path / "rt" / "activate_reapy_server.py"
+    script.parent.mkdir()
+    script.write_text("#", encoding="utf-8")
+    stale = tmp_path / "someone-else" / "activate_reapy_server.py"
+    kb = resource / "reaper-kb.ini"
+    kb.write_text(f'SCR 4 0 RSstale "Custom: activate_reapy_server.py" "{stale}"\n', encoding="utf-8")
+
+    action_id = register_lua_action(resource, script)
+
+    assert action_id == '"_RSstale"'  # keeps the id, so shortcuts and old ext state still work
+    assert kb.read_text(encoding="utf-8").splitlines() == [
+        f'SCR 4 0 RSstale "Custom: activate_reapy_server.py" {script.resolve()}'
+    ]
+
+
+def test_stale_duplicate_beside_current_entry_is_repointed(tmp_path):
+    # What an older setup left behind: the stale entry plus a new one it added.
+    resource = tmp_path / "REAPER"
+    resource.mkdir()
+    (resource / "reaper.ini").write_text("[reaper]\ncsurf_cnt=0\n", encoding="utf-8")
+    lib = tmp_path / "rt" / "lib" / "libpython3.12.dylib"
+    lib.parent.mkdir(parents=True)
+    lib.write_bytes(b"x")
+    script = tmp_path / "rt" / "activate_reapy_server.py"
+    script.write_text("#", encoding="utf-8")
+    stale = tmp_path / "someone-else" / "activate_reapy_server.py"
+    kb = resource / "reaper-kb.ini"
+    kb.write_text(
+        f'SCR 4 0 RSstale "Custom: activate_reapy_server.py" "{stale}"\n'
+        f'SCR 4 0 RScurrent "Custom: activate_reapy_server.py" "{script.resolve()}"\n',
+        encoding="utf-8",
+    )
+
+    status = {i.label: i.ok for i in check_setup(resource, reaper_running=False, connected=False)}
+    assert status["reapy bridge action"] is True  # the working entry isn't hidden by the stale one
+
+    assert register_lua_action(resource, script) == '"_RScurrent"'
+    assert str(stale) not in kb.read_text(encoding="utf-8")
+    assert '"_RSstale"' == find_registered_action(resource, script)  # first entry for this path
+
+
+def test_entry_for_another_existing_copy_is_left_alone(tmp_path):
+    resource = tmp_path / "REAPER"
+    resource.mkdir()
+    script = tmp_path / "rt" / "activate_reapy_server.py"
+    script.parent.mkdir()
+    script.write_text("#", encoding="utf-8")
+    other = tmp_path / "other" / "activate_reapy_server.py"
+    other.parent.mkdir()
+    other.write_text("#", encoding="utf-8")
+    kb = resource / "reaper-kb.ini"
+    kb.write_text(f'SCR 4 0 RSother "Custom: activate_reapy_server.py" "{other.resolve()}"\n', encoding="utf-8")
+
+    action_id = register_lua_action(resource, script)
+
+    assert action_id != '"_RSother"'
+    assert str(other.resolve()) in kb.read_text(encoding="utf-8")
+
+
 def test_check_setup_reports_configured_install(tmp_path):
     resource = tmp_path / "REAPER"
     resource.mkdir()
