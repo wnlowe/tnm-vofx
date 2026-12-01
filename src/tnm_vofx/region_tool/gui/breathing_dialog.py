@@ -148,9 +148,9 @@ class BreathingDialog(QDialog):
     def _load(self) -> bool:
         try:
             self._project = current_project()
-        except ReaperUnavailableError:
+        except ReaperUnavailableError as exc:
             self._project = None
-            self.status_label.setText("Reaper is not reachable. Make sure it's running.")
+            self.status_label.setText(str(exc))
             return False
         self._custom = load_breathing_custom(self._project)
 

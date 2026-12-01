@@ -109,10 +109,10 @@ class IngestionDialog(QDialog):
         project = None
         try:
             project = current_project()
-        except ReaperUnavailableError:
+        except ReaperUnavailableError as exc:
             self.status_label.setText(
-                "Reaper is not reachable -- showing your last-used spreadsheet settings for this "
-                "machine; project-specific settings will apply once Reaper is connected."
+                f"{exc}\nShowing your last-used spreadsheet settings for this machine; "
+                "project-specific settings will apply once Reaper is connected."
             )
 
         # Project-specific settings (saved for THIS project) always win; a fresh
@@ -377,21 +377,30 @@ class IngestionDialog(QDialog):
             QMessageBox.warning(self, "Configure Spreadsheet", "Pick a spreadsheet first.")
             return
 
-        try:
-            project = current_project()
-        except ReaperUnavailableError:
-            QMessageBox.critical(self, "Configure Spreadsheet", "Reaper is not reachable right now.")
-            return
-
-        existing = load_project_settings(project)
         settings = ProjectSettings(
             spreadsheet_path=self.path_field.text(),
             sheet_name=self._selected_sheet(),
             character_col=self.character_combo.currentText(),
             category_col=self.category_combo.currentText(),
             dlgid_col=self.dlgid_combo.currentText(),
-            last_character=existing.last_character,
         )
+        try:
+            project = current_project()
+        except ReaperUnavailableError as exc:
+            # Keep the choice as this machine's last-used settings so it isn't
+            # lost; it's offered again next time this dialog opens.
+            save_global_settings(settings)
+            QMessageBox.critical(
+                self,
+                "Configure Spreadsheet",
+                "Couldn't save these settings to the Reaper project because Reaper "
+                f"isn't reachable:\n\n{exc}\n\n"
+                "They've been kept as this computer's last-used settings; open this "
+                "window again and Save once Reaper is connected.",
+            )
+            return
+
+        settings.last_character = load_project_settings(project).last_character
         save_project_settings(project, settings)
         save_global_settings(settings)
         self.accept()

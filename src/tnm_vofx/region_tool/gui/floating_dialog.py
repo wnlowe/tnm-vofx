@@ -93,8 +93,8 @@ class FloatingDialog(QDialog):
         """Called right before show(): loads live project/settings/spreadsheet state."""
         try:
             self._project = current_project()
-        except ReaperUnavailableError:
-            self.status_label.setText("Reaper is not reachable. Make sure it's running.")
+        except ReaperUnavailableError as exc:
+            self.status_label.setText(str(exc))
             self._set_inputs_enabled(False)
             self.show()
             self.raise_()
