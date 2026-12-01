@@ -8,6 +8,7 @@ isn't) in place instead of guessing and re-running setup.
 
 import html
 import logging
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -32,6 +33,25 @@ from tnm_vofx.reaper_setup import (
 from tnm_vofx.region_tool.reaper_client import connection_problem
 
 logger = logging.getLogger("tnm_vofx.reaper_setup_flow")
+
+
+def describe_file_error(exc: OSError) -> str:
+    """A file error with the file in it (repr() leaves the path out) and, for permissions, what to do."""
+    message = f"{exc.strerror or exc}: {exc.filename}" if exc.filename else str(exc)
+    if exc.filename2:
+        message += f" -> {exc.filename2}"
+    if isinstance(exc, PermissionError) and exc.filename:
+        message += (
+            "\nThis account isn't allowed to change that file. It's usually owned by another user "
+            "(for example after running Reaper with sudo, or copying settings from another account), "
+            "or locked. In Finder, select the file, choose File > Get Info, untick Locked and give "
+            "yourself Read & Write under Sharing & Permissions -- or delete the file if it's a .bak "
+            "-- then click Run Setup again."
+            if sys.platform == "darwin"
+            else "\nThis account isn't allowed to change that file. Fix its permissions (or delete it "
+            "if it's a .bak), then click Run Setup again."
+        )
+    return message
 
 NEXT_STEPS = (
     "<b>After setup:</b><ol style='margin-left:-20px'>"
@@ -168,6 +188,9 @@ class ReaperSetupWindow(QDialog):
             result = configure_reaper(self._resource_path, progress=self._append)
         except ReaperSetupError as exc:
             self._append(f"FAILED: {exc}")
+        except OSError as exc:
+            logger.exception("Reaper setup failed")
+            self._append(f"FAILED: {describe_file_error(exc)}")
         except Exception as exc:  # surface anything unexpected in the window instead of failing silently
             logger.exception("Reaper setup failed")
             self._append(f"FAILED: {exc!r}")

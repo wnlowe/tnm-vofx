@@ -420,3 +420,12 @@ def test_frozen_install_copies_every_action_and_the_shared_helper(tmp_path, monk
     assert set(installed) == {"Name Regions", "Breathing"}
     assert all(path.parent == dest and path.is_file() for path in installed.values())
     assert (dest / "tnm_trigger_common.lua").is_file()
+
+
+def test_file_errors_name_the_file_and_say_what_to_do():
+    from tnm_vofx.reaper_setup_flow import describe_file_error
+
+    message = describe_file_error(PermissionError(13, "Permission denied", "/x/REAPER/reaper-kb.ini"))
+    assert message.startswith("Permission denied: /x/REAPER/reaper-kb.ini\n")
+    assert "Run Setup again" in message
+    assert describe_file_error(OSError("disk full")) == "disk full"
