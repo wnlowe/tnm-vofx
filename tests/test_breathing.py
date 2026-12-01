@@ -266,3 +266,79 @@ def test_dialog_breath_mode_shows_new_names_and_old_marker_pre_fills(qtbot):
     assert dialog.category_field.value() == "Healthy Medium"
     listed = [dialog.category_field.popup.item(i).text() for i in range(dialog.category_field.popup.count())]
     assert "Healthy Medium" in listed and not any("Jog" in item for item in listed)
+
+
+# --- Pre-existing: files _01.._N made outside this session ----------------------
+
+
+def _tails(names):
+    return [n.rpartition("CROSS_")[2] for n in names]
+
+
+def test_pre_existing_starts_numbering_after_it():
+    names = b.breath_names(cat(b.BREATH, "Healthy Light"), "CROSS", [b.IN, b.IN], [], pre_existing=5)
+    assert _tails(names) == ["in_06", "in_07"]
+
+
+def test_pre_existing_continues_after_session_regions_numbered_after_it():
+    category = cat(b.BREATH, "Healthy Light")
+    prefix = f"{category.path}/vox_breath_default_light_CROSS_in_"
+    existing = [f"{prefix}06", f"{prefix}07", f"{prefix}08"]
+    assert _tails(b.breath_names(category, "CROSS", [b.IN], existing, pre_existing=5)) == ["in_09"]
+    assert b.overlapping_pre_existing(category, "CROSS", [b.IN], existing, 5) == []
+
+
+def test_session_numbers_inside_pre_existing_are_counted_after_it_and_reported():
+    category = cat(b.BREATH, "Healthy Light")
+    prefix = f"{category.path}/vox_breath_default_light_CROSS_in_"
+    existing = [f"{prefix}01", f"{prefix}02", f"{prefix}03"]
+    assert _tails(b.breath_names(category, "CROSS", [b.IN], existing, pre_existing=5)) == ["in_09"]
+    assert b.overlapping_pre_existing(category, "CROSS", [b.IN], existing, 5) == [
+        "vox_breath_default_light_CROSS_in_01",
+        "vox_breath_default_light_CROSS_in_02",
+        "vox_breath_default_light_CROSS_in_03",
+    ]
+
+
+def test_pre_existing_applies_to_each_direction_in_a_combo():
+    category = cat(b.BREATH, "Healthy Light")
+    existing = [f"{category.path}/vox_breath_default_light_CROSS_out_06"]
+    names = b.breath_names(category, "CROSS", b.directions(b.COMBO_IN_FIRST, 4), existing, pre_existing=5)
+    assert _tails(names) == ["in_06", "out_07", "in_07", "out_08"]
+
+
+def test_run_breathing_ignores_pre_existing_for_transitions():
+    category = cat(b.TRANSITION, "Healthy Transition Heavy Medium")
+    result = b.run_breathing(FakeProject(items(2)), category, "CROSS", b.ALL_IN, 1, 2, [], pre_existing=5)
+    assert [r.name.rpartition("_")[2] for r in result.regions] == ["01A", "01B"]
+    assert result.overlapping_pre_existing == []
+
+
+def test_run_breathing_reports_overlap():
+    category = cat(b.EFFORT, "Weak Effort Light")
+    existing = [ExistingRegion(50.0, 51.0, f"{category.path}/vox_breath_weak_effort_light_CROSS_in_02")]
+    result = b.run_breathing(FakeProject(items(1)), category, "CROSS", b.ALL_IN, existing_regions=existing, pre_existing=3)
+    assert _tails(result.names) == ["in_05"]
+    assert result.overlapping_pre_existing == ["vox_breath_weak_effort_light_CROSS_in_02"]
+
+
+def test_dialog_hides_pre_existing_for_transitions_and_shows_saved_counts(qtbot):
+    from tnm_vofx.region_tool.gui.breathing_dialog import BreathingDialog
+    from tnm_vofx.region_tool.settings import PRE_EXISTING_BREATHING, pre_existing_key
+
+    dialog = BreathingDialog(open_ingestion_dialog_callback=lambda: None)
+    qtbot.addWidget(dialog)
+    category = cat(b.BREATH, "Healthy Light")
+    dialog._pre_existing = {pre_existing_key(PRE_EXISTING_BREATHING, "Cross", category.path): 4}
+
+    dialog.mode_combo.setCurrentText(b.BREATH)
+    dialog.character_field.set_value("CROSS")
+    dialog.category_field.set_value(category.label)
+    assert dialog.pre_existing_spin.value() == 4
+    assert not dialog.pre_existing_row.isHidden()
+
+    dialog.character_field.set_value("Someone Else")
+    assert dialog.pre_existing_spin.value() == 0
+
+    dialog.mode_combo.setCurrentText(b.TRANSITION)
+    assert dialog.pre_existing_row.isHidden()

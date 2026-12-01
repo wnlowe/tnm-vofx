@@ -17,13 +17,19 @@ Region names are full paths, so rendering with $region rebuilds the folder tree:
 
 Breath and Effort numbers continue after the highest one already in the session
 for the same category, character and direction (in and out count separately).
+"Pre-existing" N (entered in the dialog, remembered per category and character)
+says _01.._N were already made outside this session, for each direction: the
+session's own regions are expected to be numbered after them, so a run starts
+after the higher of the session's highest number and N + how many the session
+has. Session numbers within 1..N overlap the outside files and are reported.
+Transitions don't use it.
 Transitions come in sets (01A, 01B, ... 02A, ...); a new run starts at the set
 after the highest one already in the session for that category, character and
 direction.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 TOP_FOLDER = "BREATHING"
 
@@ -226,27 +232,58 @@ def set_letters(index: int) -> str:
     return chr(ord("A") + index)
 
 
-def _highest_number(prefix: str, existing_names: list[str], with_letter: bool) -> int:
-    """Highest number already used after `prefix` (0 if none), ignoring capitalization."""
+def _numbers_used(prefix: str, existing_names: list[str], with_letter: bool) -> set[int]:
+    """Numbers already used after `prefix`, ignoring capitalization."""
     tail = r"(\d+)[A-Za-z]+" if with_letter else r"(\d+)"
     pattern = re.compile(re.escape(prefix) + tail, re.IGNORECASE)
-    numbers = [int(m.group(1)) for name in existing_names if (m := pattern.fullmatch(name.strip()))]
-    return max(numbers, default=0)
+    return {int(m.group(1)) for name in existing_names if (m := pattern.fullmatch(name.strip()))}
+
+
+def _highest_number(prefix: str, existing_names: list[str], with_letter: bool) -> int:
+    """Highest number already used after `prefix` (0 if none), ignoring capitalization."""
+    return max(_numbers_used(prefix, existing_names, with_letter), default=0)
 
 
 def breath_names(
-    category: BreathingCategory, character: str, item_directions: list[str], existing_names: list[str]
+    category: BreathingCategory,
+    character: str,
+    item_directions: list[str],
+    existing_names: list[str],
+    pre_existing: int = 0,
 ) -> list[str]:
-    """Breath/Effort region names, numbering each direction on from what's in the session."""
+    """Breath/Effort region names, numbering each direction on from the session and the pre-existing files."""
+    pre_existing = max(0, pre_existing)
     next_number = {}
     names = []
     for direction in item_directions:
         prefix = f"{category.path}/{category.stem(character, direction)}"
         if direction not in next_number:
-            next_number[direction] = _highest_number(prefix, existing_names, with_letter=False) + 1
+            used = _numbers_used(prefix, existing_names, with_letter=False)
+            next_number[direction] = max(max(used, default=0), pre_existing + len(used)) + 1
         names.append(f"{prefix}{next_number[direction]:02d}")
         next_number[direction] += 1
     return names
+
+
+def overlapping_pre_existing(
+    category: BreathingCategory,
+    character: str,
+    item_directions: list[str],
+    existing_names: list[str],
+    pre_existing: int,
+) -> list[str]:
+    """Session regions (file part of the name) numbered 1..pre_existing in the directions being named.
+
+    Those numbers belong to the files made outside the session, so they shouldn't be in it.
+    """
+    overlapping = []
+    for direction in dict.fromkeys(item_directions):
+        stem = category.stem(character, direction)
+        prefix = f"{category.path}/{stem}"
+        for number in sorted(_numbers_used(prefix, existing_names, with_letter=False)):
+            if number <= pre_existing:
+                overlapping.append(f"{stem}{number:02d}")
+    return overlapping
 
 
 def transition_names(
@@ -274,6 +311,8 @@ class BreathingResult:
     names: list[str]
     selected: int  # unmuted selected items
     already_named_items: int = 0  # skipped: a region in this category's folder already covers them
+    # Session regions numbered within the pre-existing range (see overlapping_pre_existing).
+    overlapping_pre_existing: list[str] = field(default_factory=list)
 
 
 def run_breathing(
@@ -284,11 +323,13 @@ def run_breathing(
     sets: int = 1,
     per_set: int = 1,
     existing_regions=None,
+    pre_existing: int = 0,
 ) -> BreathingResult:
     """One region per unmuted selected item (timeline order), named for this category.
 
     Transitions take `direction_choice` ALL_IN or ALL_OUT (no combos) and are split
-    into sets; Breath/Effort ignore sets. existing_regions defaults to the project's
+    into sets; Breath/Effort ignore sets, and Transitions ignore pre_existing
+    (see the module docstring). existing_regions defaults to the project's
     own regions (read from Reaper). Items already covered by a region in this
     category's folder are skipped, like Name Regions does, so running it twice
     doesn't name anything twice. Nothing is created if the request is invalid.
@@ -311,9 +352,12 @@ def run_breathing(
             raise BreathingError("Transitions are all Inhale or all Exhale.")
         direction = IN if direction_choice == ALL_IN else OUT
         names = transition_names(category, character, direction, len(items), sets, per_set, existing_names)
+        overlapping = []
     else:
-        names = breath_names(category, character, directions(direction_choice, len(items)), existing_names)
+        item_directions = directions(direction_choice, len(items))
+        names = breath_names(category, character, item_directions, existing_names, pre_existing)
+        overlapping = overlapping_pre_existing(category, character, item_directions, existing_names, pre_existing)
 
     assignments = [reaper_actions.RegionAssignment(item, name) for item, name in zip(items, names)]
     regions = reaper_actions.create_regions(project, assignments)
-    return BreathingResult(regions, names, len(selected), skipped)
+    return BreathingResult(regions, names, len(selected), skipped, overlapping)

@@ -50,3 +50,46 @@ def test_settings_saved_before_sheets_existed_still_load(tmp_path, monkeypatch):
     loaded = load_global_settings()
     assert loaded.sheet_name == ""  # = first sheet
     assert loaded.is_configured()
+
+
+class _ExtStateProject:
+    def __init__(self):
+        self.state = {}
+
+    def get_ext_state(self, section, key):
+        return self.state.get((section, key), "")
+
+    def set_ext_state(self, section, key, value):
+        self.state[(section, key)] = value
+
+
+def test_pre_existing_counts_round_trip_per_key_and_zero_is_forgotten():
+    from tnm_vofx.region_tool.settings import (
+        PRE_EXISTING_REGIONS,
+        load_pre_existing,
+        pre_existing_key,
+        remember_pre_existing,
+    )
+
+    project = _ExtStateProject()
+    assert load_pre_existing(project) == {}
+    key = pre_existing_key(PRE_EXISTING_REGIONS, " Bob ", "Taunt")
+    assert key == pre_existing_key(PRE_EXISTING_REGIONS, "bob", "TAUNT")
+
+    counts = load_pre_existing(project)
+    remember_pre_existing(project, counts, key, 3)
+    assert load_pre_existing(project) == {key: 3}
+    remember_pre_existing(project, counts, key, 0)
+    assert load_pre_existing(project) == {}
+
+
+def test_bad_pre_existing_data_loads_as_empty():
+    from tnm_vofx.region_tool.settings import (
+        EXT_STATE_SECTION,
+        PRE_EXISTING_KEY,
+        load_pre_existing,
+    )
+
+    project = _ExtStateProject()
+    project.state[(EXT_STATE_SECTION, PRE_EXISTING_KEY)] = "not json"
+    assert load_pre_existing(project) == {}

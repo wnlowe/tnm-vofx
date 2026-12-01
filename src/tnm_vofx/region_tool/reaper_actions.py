@@ -25,6 +25,11 @@ more items later) never repeats a name:
   same prefix, Character and Category.
 - An item already covered by a region with the same prefix is skipped: it
   doesn't get a second region.
+
+"Pre-existing" (entered in the dialog, remembered per Character+Category) is for
+files made outside this session: the first N DLG IDs in sheet order count as
+done and are skipped too, whether or not they're in the session. It only
+affects DLG IDs, never MISSING numbers.
 """
 
 import logging
@@ -317,6 +322,7 @@ class NamingResult:
     already_named_items: int = 0  # items skipped: a region with this prefix already covers them
     ids_in_session: list[str] = field(default_factory=list)  # DLG IDs skipped: already a region's name
     first_missing: int = 1  # number of the first new MISSING name
+    ids_pre_existing: list[str] = field(default_factory=list)  # DLG IDs skipped: the first N, made outside the session
 
 
 def run_region_naming(
@@ -326,20 +332,26 @@ def run_region_naming(
     dlgids_in_spreadsheet_order: list[str],
     folder_words=DEFAULT_FOLDER_WORDS,
     existing_regions: list[ExistingRegion] | None = None,
+    pre_existing: int = 0,
 ) -> NamingResult:
     """Full pipeline: selected unmuted items -> chronological -> named -> regions.
 
     existing_regions defaults to the project's own regions (read from Reaper).
+    pre_existing: how many DLG IDs, from the top of the sheet order, were already
+    made outside this session and are skipped (see the module docstring).
     """
     if existing_regions is None:
         existing_regions = read_existing_regions(project)
     prefix = category_prefix(category, folder_words)
+    pre_existing = max(0, pre_existing)
+    ids_pre_existing = dlgids_in_spreadsheet_order[:pre_existing]
+    remaining = dlgids_in_spreadsheet_order[pre_existing:]
 
     selected = get_unmuted_selected_items_sorted(project)
     items = [item for item in selected if not is_already_named(item, prefix, existing_regions)]
-    in_session = ids_already_used(dlgids_in_spreadsheet_order, existing_regions)
+    in_session = ids_already_used(remaining, existing_regions)
     in_session_keys = {dlgid.strip().lower() for dlgid in in_session}
-    available = [dlgid for dlgid in dlgids_in_spreadsheet_order if dlgid.strip().lower() not in in_session_keys]
+    available = [dlgid for dlgid in remaining if dlgid.strip().lower() not in in_session_keys]
     first_missing = next_missing_number(prefix, missing_stem(character, category), existing_regions)
 
     names = region_names(character, category, available, len(items), folder_words, first_missing)
@@ -354,4 +366,5 @@ def run_region_naming(
         already_named_items=len(selected) - len(items),
         ids_in_session=in_session,
         first_missing=first_missing,
+        ids_pre_existing=ids_pre_existing,
     )

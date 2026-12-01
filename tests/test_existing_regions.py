@@ -148,3 +148,42 @@ def test_first_selected_item_position_ignores_muted_items():
     project = FakeProject([FakeItem(1.0, 1.0, True, 0), FakeItem(4.0, 1.0, False, 0), FakeItem(2.0, 1.0, False, 1)])
     assert reaper_actions.first_selected_item_position(project) == 2.0
     assert reaper_actions.first_selected_item_position(FakeProject([])) is None
+
+
+# --- Pre-existing: DLG IDs made outside this session ----------------------------
+
+
+def test_pre_existing_skips_the_first_ids_in_sheet_order_and_lists_them():
+    existing = [ExistingRegion(50.0, 51.0, "Taunt/B")]
+    result = run_region_naming(
+        FakeProject(items_at(1, 2)), "Bob", "Taunt", ["A", "B", "C", "D", "E"], existing_regions=existing, pre_existing=2
+    )
+    assert names(result) == ["Taunt/C", "Taunt/D"]
+    assert result.ids_pre_existing == ["A", "B"]
+    assert result.ids_in_session == []  # B counts as pre-existing, not reported twice
+    assert result.unused_dlgids == 1
+
+
+def test_pre_existing_still_skips_session_ids_further_down():
+    existing = [ExistingRegion(50.0, 51.0, "Taunt/D")]
+    result = run_region_naming(
+        FakeProject(items_at(1, 2)), "Bob", "Taunt", ["A", "B", "C", "D", "E"], existing_regions=existing, pre_existing=2
+    )
+    assert names(result) == ["Taunt/C", "Taunt/E"]
+    assert result.ids_in_session == ["D"]
+
+
+def test_pre_existing_past_the_ids_never_shifts_missing_numbers():
+    existing = [ExistingRegion(50.0, 51.0, "Taunt/MISSING_Bob_Taunt_1")]
+    result = run_region_naming(
+        FakeProject(items_at(1, 2)), "Bob", "Taunt", ["A", "B", "C"], existing_regions=existing, pre_existing=5
+    )
+    assert names(result) == ["Taunt/MISSING_Bob_Taunt_2", "Taunt/MISSING_Bob_Taunt_3"]
+    assert result.ids_pre_existing == ["A", "B", "C"]
+    assert (result.named_from_sheet, result.missing, result.unused_dlgids) == (0, 2, 0)
+
+
+def test_pre_existing_zero_changes_nothing():
+    result = run_region_naming(FakeProject(items_at(1)), "Bob", "Taunt", ["A"], existing_regions=[], pre_existing=0)
+    assert names(result) == ["Taunt/A"]
+    assert result.ids_pre_existing == []

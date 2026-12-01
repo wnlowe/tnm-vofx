@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QVBoxLayout,
 )
 
@@ -20,17 +21,27 @@ from tnm_vofx.region_tool import reaper_actions, spreadsheet
 from tnm_vofx.region_tool.gui.autocomplete_widget import AutocompleteField
 from tnm_vofx.region_tool.reaper_client import ReaperUnavailableError, current_project
 from tnm_vofx.region_tool.settings import (
+    PRE_EXISTING_REGIONS,
     load_category_mappings,
     load_folder_words,
+    load_pre_existing,
     load_project_settings,
     mapping_for,
     marker_aliases,
     naming_category,
+    pre_existing_key,
+    remember_pre_existing,
     save_project_settings,
 )
 from tnm_vofx.theming.icons import phosphor_icon
 
 logger = logging.getLogger("tnm_vofx.region_tool.gui.floating_dialog")
+
+
+def _shorten(ids: list[str], limit: int = 20) -> str:
+    """The first `limit` IDs, comma-separated, then "and N more"."""
+    shown = ", ".join(ids[:limit])
+    return shown + (f" and {len(ids) - limit} more" if len(ids) > limit else "")
 
 
 class FloatingDialog(QDialog):
@@ -49,6 +60,7 @@ class FloatingDialog(QDialog):
         self._sheet = None
         self._settings = None
         self._mappings = []
+        self._pre_existing: dict[str, int] = {}  # this project's saved counts (see settings.py)
 
         self.status_label = QLabel(self)
         self.status_label.setWordWrap(True)
@@ -56,11 +68,25 @@ class FloatingDialog(QDialog):
         self.character_field = AutocompleteField("Character")
         self.category_field = AutocompleteField("Category")
         self.category_field.line_edit.textChanged.connect(self._update_mapping_note)
+        self.character_field.line_edit.textChanged.connect(self._show_saved_pre_existing)
+        self.category_field.line_edit.textChanged.connect(self._show_saved_pre_existing)
 
         # Shown when the category has a mapping: which name the region folder comes from.
         self.mapping_note = QLabel(self)
         self.mapping_note.setWordWrap(True)
         self.mapping_note.setVisible(False)
+
+        # DLG IDs already made outside this session: the first N in sheet order are skipped.
+        self.pre_existing_spin = QSpinBox(self)
+        self.pre_existing_spin.setRange(0, 9999)
+        self.pre_existing_spin.setToolTip(
+            "How many DLG IDs for this Character and Category were already made outside this "
+            "session. That many are skipped, counting from the top of the spreadsheet."
+        )
+        pre_existing_row = QHBoxLayout()
+        pre_existing_row.addWidget(QLabel("Pre-existing", self))
+        pre_existing_row.addWidget(self.pre_existing_spin)
+        pre_existing_row.addStretch(1)
 
         self.settings_button = QPushButton(self)
         self.settings_button.setIcon(phosphor_icon("gear-six"))
@@ -85,6 +111,7 @@ class FloatingDialog(QDialog):
         layout.addWidget(self.character_field)
         layout.addWidget(self.category_field)
         layout.addWidget(self.mapping_note)
+        layout.addLayout(pre_existing_row)
         layout.addLayout(button_row)
 
         self.setMinimumWidth(320)
@@ -125,6 +152,7 @@ class FloatingDialog(QDialog):
 
         self._set_inputs_enabled(True)
         self.status_label.setText("")
+        self._pre_existing = load_pre_existing(self._project)
         self.character_field.set_candidates(spreadsheet.unique_values(self._sheet, self._settings.character_col))
         categories = spreadsheet.unique_values(self._sheet, self._settings.category_col)
         self._mappings = load_category_mappings()
@@ -159,9 +187,17 @@ class FloatingDialog(QDialog):
         )
         self.mapping_note.setVisible(True)
 
+    def _pre_existing_key(self) -> str:
+        return pre_existing_key(PRE_EXISTING_REGIONS, self.character_field.value(), self.category_field.value())
+
+    def _show_saved_pre_existing(self, _text: str = "") -> None:
+        """The count saved for the Character+Category now entered (0 if none)."""
+        self.pre_existing_spin.setValue(self._pre_existing.get(self._pre_existing_key(), 0))
+
     def _set_inputs_enabled(self, enabled: bool) -> None:
         self.character_field.setEnabled(enabled)
         self.category_field.setEnabled(enabled)
+        self.pre_existing_spin.setEnabled(enabled)
         self.confirm_button.setEnabled(enabled)
 
     def _on_confirm(self) -> None:
@@ -207,8 +243,11 @@ class FloatingDialog(QDialog):
             category=category,
         )
 
+        pre_existing = self.pre_existing_spin.value()
         try:
-            result = reaper_actions.run_region_naming(self._project, character, name, dlgids, folder_words)
+            result = reaper_actions.run_region_naming(
+                self._project, character, name, dlgids, folder_words, pre_existing=pre_existing
+            )
         except Exception as exc:
             logger.exception("Region creation failed")
             QMessageBox.critical(self, "Name Regions", f"Failed to create regions: {exc}")
@@ -220,6 +259,7 @@ class FloatingDialog(QDialog):
 
         self._settings.last_character = character
         save_project_settings(self._project, self._settings)
+        remember_pre_existing(self._project, self._pre_existing, self._pre_existing_key(), pre_existing)
 
         if result.regions:
             message = f"Created {len(result.regions)} region(s)."
@@ -230,12 +270,10 @@ class FloatingDialog(QDialog):
                 f"\n{result.already_named_items} selected item(s) already had a region for this category "
                 "and were skipped."
             )
+        if result.ids_pre_existing:
+            message += f"\nSkipped (pre-existing): {_shorten(result.ids_pre_existing)}"
         if result.ids_in_session:
-            shown = ", ".join(result.ids_in_session[:20])
-            more = len(result.ids_in_session) - 20
-            if more > 0:
-                shown += f" and {more} more"
-            message += f"\nSkipped (already in the session): {shown}"
+            message += f"\nSkipped (already in the session): {_shorten(result.ids_in_session)}"
         if result.missing:
             last = result.first_missing + result.missing - 1
             stem = reaper_actions.missing_stem(character, name)

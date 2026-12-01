@@ -24,7 +24,14 @@ from tnm_vofx.region_tool import breathing, reaper_actions, spreadsheet
 from tnm_vofx.region_tool.breathing_custom import BreathingCustom, load_breathing_custom
 from tnm_vofx.region_tool.gui.autocomplete_widget import AutocompleteField
 from tnm_vofx.region_tool.reaper_client import ReaperUnavailableError, current_project
-from tnm_vofx.region_tool.settings import load_project_settings, save_project_settings
+from tnm_vofx.region_tool.settings import (
+    PRE_EXISTING_BREATHING,
+    load_pre_existing,
+    load_project_settings,
+    pre_existing_key,
+    remember_pre_existing,
+    save_project_settings,
+)
 from tnm_vofx.theming.icons import phosphor_icon
 
 logger = logging.getLogger("tnm_vofx.region_tool.gui.breathing_dialog")
@@ -58,6 +65,7 @@ class BreathingDialog(QDialog):
         self._settings = None
         self._marker: str | None = None
         self._custom = BreathingCustom()  # categories etc. added to this project (saved in the .rpp)
+        self._pre_existing: dict[str, int] = {}  # this project's saved counts (see settings.py)
 
         self.status_label = QLabel(self)
         self.status_label.setWordWrap(True)
@@ -68,6 +76,22 @@ class BreathingDialog(QDialog):
 
         self.character_field = AutocompleteField("Character")
         self.category_field = AutocompleteField("Category")
+        self.character_field.line_edit.textChanged.connect(self._show_saved_pre_existing)
+        self.category_field.line_edit.textChanged.connect(self._show_saved_pre_existing)
+
+        # Breath/Effort only: files _01.._N per direction were already made outside this session.
+        self.pre_existing_spin = QSpinBox(self)
+        self.pre_existing_spin.setRange(0, 9999)
+        self.pre_existing_spin.setToolTip(
+            "How many files for this category and character were already made outside this "
+            "session, for each direction. Numbering continues after them."
+        )
+        self.pre_existing_row = QWidget(self)
+        pre_existing_layout = QHBoxLayout(self.pre_existing_row)
+        pre_existing_layout.setContentsMargins(0, 0, 0, 0)
+        pre_existing_layout.addWidget(QLabel("Pre-existing", self.pre_existing_row))
+        pre_existing_layout.addWidget(self.pre_existing_spin)
+        pre_existing_layout.addStretch(1)
 
         self.direction_combo = QComboBox(self)
 
@@ -121,6 +145,7 @@ class BreathingDialog(QDialog):
         layout.addLayout(form)
         layout.addWidget(self.character_field)
         layout.addWidget(self.category_field)
+        layout.addWidget(self.pre_existing_row)
         layout.addWidget(self.sets_row)
         layout.addWidget(self.sets_hint)
         layout.addLayout(button_row)
@@ -153,6 +178,7 @@ class BreathingDialog(QDialog):
             self.status_label.setText(str(exc))
             return False
         self._custom = load_breathing_custom(self._project)
+        self._pre_existing = load_pre_existing(self._project)
 
         self._settings = load_project_settings(self._project)
         if not self._settings.is_configured():
@@ -182,10 +208,27 @@ class BreathingDialog(QDialog):
             self.direction_combo,
             self.character_field,
             self.category_field,
+            self.pre_existing_row,
             self.sets_row,
             self.confirm_button,
         ):
             widget.setEnabled(enabled)
+
+    # -- pre-existing --------------------------------------------------------
+
+    def _pre_existing_key(self) -> str | None:
+        """Key for the category (Breath/Effort) and character now entered; None if there's no such category."""
+        mode = self.mode_combo.currentText()
+        if mode == breathing.TRANSITION:
+            return None
+        category = breathing.find_category(mode, self.category_field.value(), self._custom)
+        if category is None:
+            return None
+        return pre_existing_key(PRE_EXISTING_BREATHING, self.character_field.value(), category.path)
+
+    def _show_saved_pre_existing(self, _text: str = "") -> None:
+        key = self._pre_existing_key()
+        self.pre_existing_spin.setValue(self._pre_existing.get(key, 0) if key else 0)
 
     # -- mode ----------------------------------------------------------------
 
@@ -204,6 +247,8 @@ class BreathingDialog(QDialog):
             self.direction_combo.addItem(label, choice)
         self.sets_row.setVisible(is_transition)
         self.sets_hint.setVisible(is_transition)
+        self.pre_existing_row.setVisible(not is_transition)
+        self._show_saved_pre_existing()
 
     # -- category editor -----------------------------------------------------
 
@@ -252,6 +297,7 @@ class BreathingDialog(QDialog):
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
+        pre_existing = 0 if mode == breathing.TRANSITION else self.pre_existing_spin.value()
         try:
             result = breathing.run_breathing(
                 self._project,
@@ -260,6 +306,7 @@ class BreathingDialog(QDialog):
                 self.direction_combo.currentData(),
                 sets=self.sets_spin.value(),
                 per_set=self.per_set_spin.value(),
+                pre_existing=pre_existing,
             )
         except breathing.BreathingError as exc:
             QMessageBox.warning(self, "Breathing", str(exc))
@@ -275,6 +322,9 @@ class BreathingDialog(QDialog):
 
         self._settings.last_character = character
         save_project_settings(self._project, self._settings)
+        if mode != breathing.TRANSITION:
+            key = pre_existing_key(PRE_EXISTING_BREATHING, character, category.path)
+            remember_pre_existing(self._project, self._pre_existing, key, pre_existing)
 
         skipped = (
             f"{result.already_named_items} selected item(s) already had a region in this category "
@@ -290,5 +340,12 @@ class BreathingDialog(QDialog):
                 message += f"\n\n{skipped}"
         else:
             message = f"No regions were created. {skipped}"
+        if result.overlapping_pre_existing:
+            overlap = result.overlapping_pre_existing
+            shown = ", ".join(overlap[:10]) + (f" and {len(overlap) - 10} more" if len(overlap) > 10 else "")
+            message += (
+                f"\n\nWarning: Pre-existing is {pre_existing}, but the session already has regions numbered "
+                f"within 1 to {pre_existing}, which overlap the pre-existing files: {shown}"
+            )
         QMessageBox.information(self, "Breathing", message)
         self.accept()

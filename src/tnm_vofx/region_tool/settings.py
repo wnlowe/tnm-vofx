@@ -62,6 +62,45 @@ def save_project_settings(project, settings: ProjectSettings) -> None:
     project.set_ext_state(EXT_STATE_SECTION, EXT_STATE_KEY, json.dumps(asdict(settings)))
 
 
+# Pre-existing counts: how many files for a Character+Category (Name Regions) or
+# breathing category+character were made outside this session. Saved in the
+# project, one JSON object keyed by pre_existing_key(); 0 isn't stored.
+
+PRE_EXISTING_KEY = "pre_existing_json"
+PRE_EXISTING_REGIONS = "regions"
+PRE_EXISTING_BREATHING = "breathing"
+
+
+def pre_existing_key(scope: str, character: str, category: str) -> str:
+    """Key for one count, ignoring capitalization and surrounding spaces."""
+    return "\t".join(part.strip().lower() for part in (scope, character, category))
+
+
+def load_pre_existing(project) -> dict[str, int]:
+    raw = project.get_ext_state(EXT_STATE_SECTION, PRE_EXISTING_KEY)
+    try:
+        data = json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(key): int(value) for key, value in data.items() if isinstance(value, int) and value > 0}
+
+
+def save_pre_existing(project, counts: dict[str, int]) -> None:
+    data = {key: value for key, value in counts.items() if value > 0}
+    project.set_ext_state(EXT_STATE_SECTION, PRE_EXISTING_KEY, json.dumps(data, sort_keys=True))
+
+
+def remember_pre_existing(project, counts: dict[str, int], key: str, value: int) -> None:
+    """Update one count in `counts` and save them all to the project."""
+    if value > 0:
+        counts[key] = value
+    else:
+        counts.pop(key, None)
+    save_pre_existing(project, counts)
+
+
 def _global_settings_path():
     return app_data_dir() / GLOBAL_SETTINGS_FILENAME
 
