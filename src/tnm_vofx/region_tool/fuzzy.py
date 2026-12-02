@@ -13,7 +13,10 @@ from rapidfuzz import fuzz, process
 _CAMEL_BOUNDARY = re.compile(r"(?<!^)(?=[A-Z])")
 _SEPARATORS = re.compile(r"[\s_\-/]+")
 
-DEFAULT_THRESHOLD = 60
+# Autocomplete lists are loose so partly typed queries still find things; a
+# suggestion made with nobody typing (from a marker's name) has to be closer.
+DEFAULT_THRESHOLD = 40
+SUGGESTION_THRESHOLD = 60
 DEFAULT_LIMIT = 8
 
 

@@ -178,11 +178,11 @@ def suggest_from_marker(marker: str | None, candidates: list[str], aliases: dict
 
     aliases: extra names that find a candidate (see fuzzy.best_matches).
     """
-    from tnm_vofx.region_tool.fuzzy import best_matches
+    from tnm_vofx.region_tool.fuzzy import SUGGESTION_THRESHOLD, best_matches
 
     if not marker:
         return ""
-    matches = best_matches(marker, candidates, limit=1, aliases=aliases)
+    matches = best_matches(marker, candidates, limit=1, threshold=SUGGESTION_THRESHOLD, aliases=aliases)
     return matches[0] if matches else ""
 
 
