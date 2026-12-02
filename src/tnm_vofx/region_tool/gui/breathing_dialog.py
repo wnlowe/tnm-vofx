@@ -70,7 +70,7 @@ class BreathingDialog(QDialog):
         self.status_label = QLabel(self)
         self.status_label.setWordWrap(True)
 
-        # Standard / Cross Xeno / Stealth Xeno: each has its own modes and categories.
+        # Standard / Xeno / Stealth Xeno: each has its own modes and categories.
         self.type_combo = QComboBox(self)
         self.type_combo.addItems(breathing.CREATURES)
         self.type_combo.currentTextChanged.connect(self._on_type_changed)
@@ -130,7 +130,7 @@ class BreathingDialog(QDialog):
         self.settings_button.clicked.connect(self._open_ingestion_dialog)
 
         self.categories_button = QPushButton("Categories...", self)
-        self.categories_button.setToolTip("Add folders, categories and health words to this project")
+        self.categories_button.setToolTip("Add Standard categories and health words to this project")
         self.categories_button.clicked.connect(self._open_category_editor)
 
         self.confirm_button = QPushButton("Create Regions", self)
@@ -366,7 +366,7 @@ class BreathingDialog(QDialog):
         if result.regions:
             first, last = result.names[0].rpartition("/")[2], result.names[-1].rpartition("/")[2]
             span = first if first == last else f"{first}\nto {last}"
-            message = f"Created {len(result.regions)} region(s) in {category.path}:\n\n{span}"
+            message = f"Created {len(result.regions)} region(s) in {category.full_path(character)}:\n\n{span}"
             if skipped:
                 message += f"\n\n{skipped}"
         else:

@@ -23,12 +23,10 @@ from tnm_vofx.region_tool.reaper_client import ReaperUnavailableError, current_p
 from tnm_vofx.region_tool.settings import (
     PRE_EXISTING_REGIONS,
     load_category_mappings,
-    load_folder_words,
     load_pre_existing,
     load_project_settings,
     mapping_for,
     marker_aliases,
-    naming_category,
     pre_existing_key,
     remember_pre_existing,
     save_project_settings,
@@ -71,7 +69,7 @@ class FloatingDialog(QDialog):
         self.character_field.line_edit.textChanged.connect(self._show_saved_pre_existing)
         self.category_field.line_edit.textChanged.connect(self._show_saved_pre_existing)
 
-        # Shown when the category has a mapping: which name the region folder comes from.
+        # Shown when the category has a mapping: which marker name it's found by.
         self.mapping_note = QLabel(self)
         self.mapping_note.setWordWrap(True)
         self.mapping_note.setVisible(False)
@@ -180,11 +178,7 @@ class FloatingDialog(QDialog):
         if mapping is None:
             self.mapping_note.setVisible(False)
             return
-        prefix = reaper_actions.category_prefix(mapping.folder_name, load_folder_words())
-        self.mapping_note.setText(
-            f'Mapped from marker "{mapping.marker}": DLG IDs from "{mapping.sheet}", '
-            f"regions named {prefix}/..."
-        )
+        self.mapping_note.setText(f'Mapped from marker "{mapping.marker}": DLG IDs and folder from "{mapping.sheet}".')
         self.mapping_note.setVisible(True)
 
     def _pre_existing_key(self) -> str:
@@ -207,12 +201,8 @@ class FloatingDialog(QDialog):
             QMessageBox.warning(self, "Name Regions", "Pick both a Character and a Category.")
             return
 
-        folder_words = load_folder_words()
-        # A mapped category names its regions after the marker or sheet name, as the mapping says.
-        name = naming_category(category, self._mappings)
-
-        # The category becomes part of every region name, so a typo would quietly
-        # produce "<typo>/MISSING_..._1"...: confirm values that aren't in the sheet.
+        # Character and Category become part of every region name, so a typo would quietly
+        # produce ".../<typo>/MISSING_..._1"...: confirm values that aren't in the sheet.
         unknown = [
             f'{label} "{value}"'
             for label, value, column in (
@@ -226,8 +216,8 @@ class FloatingDialog(QDialog):
                 self,
                 "Name Regions",
                 f"{' and '.join(unknown)} isn't in the spreadsheet, so every region would be named "
-                f"{reaper_actions.category_prefix(name, folder_words)}/"
-                f"{reaper_actions.missing_stem(character, name)}_n.\n\nCreate the regions anyway?",
+                f"{reaper_actions.region_folder(character, category)}/"
+                f"{reaper_actions.missing_stem(character, category)}_n.\n\nCreate the regions anyway?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -246,7 +236,7 @@ class FloatingDialog(QDialog):
         pre_existing = self.pre_existing_spin.value()
         try:
             result = reaper_actions.run_region_naming(
-                self._project, character, name, dlgids, folder_words, pre_existing=pre_existing
+                self._project, character, category, dlgids, pre_existing=pre_existing
             )
         except Exception as exc:
             logger.exception("Region creation failed")
@@ -276,7 +266,7 @@ class FloatingDialog(QDialog):
             message += f"\nSkipped (already in the session): {_shorten(result.ids_in_session)}"
         if result.missing:
             last = result.first_missing + result.missing - 1
-            stem = reaper_actions.missing_stem(character, name)
+            stem = reaper_actions.missing_stem(character, category)
             names = f"{stem}_{last}" if result.missing == 1 else f"{stem}_{result.first_missing} to {stem}_{last}"
             message += f"\n{result.missing} had no DLG ID left in the spreadsheet and were named {names}."
         if result.unused_dlgids:

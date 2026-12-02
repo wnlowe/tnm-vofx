@@ -24,14 +24,11 @@ import json
 from dataclasses import asdict, dataclass, replace
 
 from tnm_vofx.config.paths import app_data_dir
-from tnm_vofx.region_tool import reaper_actions
 
 EXT_STATE_SECTION = "tnm_vofx"
 EXT_STATE_KEY = "settings_json"
 GLOBAL_SETTINGS_FILENAME = "last_spreadsheet_settings.json"
-FOLDER_WORDS_FILENAME = "folder_words.json"
 CATEGORY_MAPPINGS_FILENAME = "category_mappings.json"
-DEFAULT_FOLDER_WORDS = list(reaper_actions.DEFAULT_FOLDER_WORDS)
 
 
 @dataclass
@@ -122,81 +119,32 @@ def save_global_settings(settings: ProjectSettings) -> None:
     _global_settings_path().write_text(json.dumps(asdict(global_settings)), encoding="utf-8")
 
 
-# Folder words (e.g. "Mantle"): a category containing one gets its own region
-# folder level -- see reaper_actions.category_prefix. One machine-wide, ordered
-# list (first match wins), edited in Configure Spreadsheet.
-
-
-def clean_folder_words(words: list[str]) -> list[str]:
-    """Trimmed, non-empty, no duplicates (ignoring case), no "/", order kept."""
-    cleaned: list[str] = []
-    for word in words:
-        word = str(word).strip()
-        if word and "/" not in word and word.lower() not in (w.lower() for w in cleaned):
-            cleaned.append(word)
-    return cleaned
-
-
-def _folder_words_path():
-    return app_data_dir() / FOLDER_WORDS_FILENAME
-
-
-def load_folder_words() -> list[str]:
-    path = _folder_words_path()
-    if not path.is_file():
-        return list(DEFAULT_FOLDER_WORDS)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return list(DEFAULT_FOLDER_WORDS)
-    return clean_folder_words(data) if isinstance(data, list) else list(DEFAULT_FOLDER_WORDS)
-
-
-def save_folder_words(words: list[str]) -> None:
-    _folder_words_path().write_text(json.dumps(clean_folder_words(words)), encoding="utf-8")
-
-
 # Category mappings: a marker name that means a differently named sheet
 # category, e.g. marker "Grapple Light" = sheet "Grapple Normal". The marker
-# name finds the sheet category in Name Regions; the DLG IDs always come from
-# the sheet category; folder_from picks which of the two names builds the region
-# folder and the MISSING name -- whether the category came from a marker or was
-# picked by hand. One machine-wide list, edited in Configure Spreadsheet.
-
-FOLDER_FROM_MARKER = "marker"
-FOLDER_FROM_SHEET = "sheet"
+# name finds the sheet category in Name Regions (search and the marker
+# suggestion); the DLG IDs, region folder and MISSING names always come from the
+# sheet category. One machine-wide list, edited in Configure Spreadsheet.
 
 
 @dataclass(frozen=True)
 class CategoryMapping:
     marker: str
     sheet: str
-    folder_from: str = FOLDER_FROM_MARKER
-
-    @property
-    def folder_name(self) -> str:
-        """The name the region folder and MISSING name are built from."""
-        return self.sheet if self.folder_from == FOLDER_FROM_SHEET else self.marker
 
 
 # The list a machine starts with, until Configure Spreadsheet saves its own.
-DEFAULT_CATEGORY_MAPPINGS = (CategoryMapping("Grapple Light", "Grapple Normal", FOLDER_FROM_MARKER),)
+DEFAULT_CATEGORY_MAPPINGS = (CategoryMapping("Grapple Light", "Grapple Normal"),)
 
 
 def clean_category_mappings(mappings) -> list[CategoryMapping]:
     """Trimmed; rows missing either name dropped; one row per sheet category (ignoring case), first kept."""
     cleaned: list[CategoryMapping] = []
     for mapping in mappings:
-        if isinstance(mapping, dict):
-            mapping = CategoryMapping(
-                str(mapping.get("marker", "")),
-                str(mapping.get("sheet", "")),
-                str(mapping.get("folder_from", FOLDER_FROM_MARKER)),
-            )
+        if isinstance(mapping, dict):  # older saved lists also have "folder_from": ignored
+            mapping = CategoryMapping(str(mapping.get("marker", "")), str(mapping.get("sheet", "")))
         marker, sheet = mapping.marker.strip(), mapping.sheet.strip()
-        folder_from = FOLDER_FROM_SHEET if mapping.folder_from == FOLDER_FROM_SHEET else FOLDER_FROM_MARKER
         if marker and sheet and sheet.lower() not in (m.sheet.lower() for m in cleaned):
-            cleaned.append(CategoryMapping(marker, sheet, folder_from))
+            cleaned.append(CategoryMapping(marker, sheet))
     return cleaned
 
 
@@ -209,12 +157,6 @@ def mapping_for(category: str, mappings: list[CategoryMapping]) -> CategoryMappi
     """The mapping whose sheet category is `category` (ignoring case), or None."""
     key = category.strip().lower()
     return next((mapping for mapping in mappings if mapping.sheet.lower() == key), None)
-
-
-def naming_category(category: str, mappings: list[CategoryMapping]) -> str:
-    """The name regions for this sheet category are built from (the category itself if it isn't mapped)."""
-    mapping = mapping_for(category, mappings)
-    return mapping.folder_name if mapping else category
 
 
 def _category_mappings_path():

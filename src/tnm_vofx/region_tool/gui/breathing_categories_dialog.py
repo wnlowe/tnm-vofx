@@ -1,8 +1,8 @@
-"""Breathing category editor: the folder tree under BREATHING, plus the health words.
+"""Breathing category editor: the Standard (GR) categories, plus the health words.
 
-Opened from the Breathing dialog. Built-in folders, categories and the four core
-health words are shown but locked; anything added here can be renamed or
-removed. Nothing is written until Save: then the set goes into the project
+Opened from the Breathing dialog. Built-in categories and the four core health
+words are shown but locked; anything added here can be renamed or removed.
+Every category has its own flat folder under GR, split into Inhale and Exhale. Nothing is written until Save: then the set goes into the project
 (.rpp), and existing regions the person chose to rename are renamed.
 Rules and storage: breathing_custom.py.
 """
@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -45,24 +44,32 @@ _TITLE = "Breathing Categories"
 _ROLE = Qt.ItemDataRole.UserRole
 _LOCKED = QBrush(QColor(GRAY_MID))  # built-in entries
 _PATTERNS = (
-    ("Inhale/Exhale before the character  (_Inhale_CROSS_01A)", False),
-    ("in/out after the character  (_CROSS_in_01A)", True),
+    ("Inhale/Exhale before the character  (_Inhale_MALE_01_01A)", False),
+    ("in/out after the character  (_MALE_01_in_01A)", True),
 )
+_EXAMPLE_CHARACTER = "MALE_01"
+
+
+def _example_number(category: b.BreathingCategory) -> str:
+    return "01A" if category.mode == b.TRANSITION else "01"
 
 
 def example_file_name(category: b.BreathingCategory) -> str:
-    number = "01A" if category.mode == b.TRANSITION else "01"
-    return f"{category.stem('CROSS', b.IN)}{number}"
+    return f"{category.stem(_EXAMPLE_CHARACTER, b.IN)}{_example_number(category)}"
+
+
+def example_region_name(category: b.BreathingCategory) -> str:
+    """A whole region name, folders included: "MALE_01/Breathing/GR/Healthy_Panting/Inhale/vox_breath_..._01"."""
+    return f"{category.prefix(_EXAMPLE_CHARACTER, b.IN)}{_example_number(category)}"
 
 
 class CategoryEditor(QDialog):
     """Add one category (or one per ticked health word), or edit an added one."""
 
-    def __init__(self, custom: bc.BreathingCustom, folder: str, existing: bc.CustomCategory | None = None, parent=None):
+    def __init__(self, custom: bc.BreathingCustom, existing: bc.CustomCategory | None = None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Edit Category" if existing else "Add Category")
         self._custom = custom
-        self._folder = existing.folder if existing else folder
         self._existing = existing
         self._kind_edited = existing is not None
         self.categories: list[bc.CustomCategory] = []
@@ -90,7 +97,8 @@ class CategoryEditor(QDialog):
         self.preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         form = QFormLayout()
-        form.addRow("Folder", QLabel(f"{b.TOP_FOLDER}/{self._folder}", self))
+        folder = f"<CHARACTER>/{b.BREATHING_FOLDER}/{b.STANDARD_FOLDER}/<Name, spaces as _>/Inhale, Exhale"
+        form.addRow("Folder", QLabel(folder, self))
         form.addRow("Mode", self.mode_combo)
         form.addRow("Name", self.name_edit)
         form.addRow("", self.per_health_check)
@@ -117,8 +125,6 @@ class CategoryEditor(QDialog):
             self.kind_edit.setText(existing.kind)
             self.pattern_combo.setCurrentIndex(1 if existing.in_out_after_character else 0)
             self.per_health_check.hide()
-        else:
-            self.mode_combo.setCurrentText(custom.default_mode(folder))
 
         self.mode_combo.currentTextChanged.connect(self._refresh)
         self.name_edit.textEdited.connect(self._on_name_edited)
@@ -154,8 +160,8 @@ class CategoryEditor(QDialog):
                 for i in range(self.health_list.count())
                 if self.health_list.item(i).checkState() == Qt.CheckState.Checked
             ]
-            return [bc.CustomCategory(mode, self._folder, f"{h} {name}", h, kind, after) for h in healths]
-        return [bc.CustomCategory(mode, self._folder, name, self.health_combo.currentText(), kind, after)]
+            return [bc.CustomCategory(mode, f"{h} {name}", h, kind, after) for h in healths]
+        return [bc.CustomCategory(mode, name, self.health_combo.currentText(), kind, after)]
 
     def _refresh(self, *_args) -> None:
         per_health = self.per_health_check.isChecked()
@@ -170,7 +176,7 @@ class CategoryEditor(QDialog):
         for category in self._build()[:3]:
             converted = self._custom.to_breathing_category(category)
             if converted is not None and category.name and category.kind:
-                lines.append(f"{converted.path}/{example_file_name(converted)}")
+                lines.append(example_region_name(converted))
         more = len(self._build()) - 3
         if more > 0:
             lines.append(f"... and {more} more")
@@ -207,8 +213,8 @@ class HealthWordEditor(QDialog):
         form.addRow("Name", self.name_edit)
         form.addRow("Breath/Effort word", self.breath_edit)
         form.addRow("Transition word", self.transition_edit)
-        hint = QLabel('Used in file names, e.g. vox_breath_<b>exhausted</b>_light_CROSS_in_01 and '
-                      "vox_breath_<b>Exhausted</b>_H2M_Inhale_CROSS_01A.", self)
+        hint = QLabel('Used in file names, e.g. vox_breath_<b>exhausted</b>_light_MALE_01_in_01 and '
+                      "vox_breath_<b>Exhausted</b>_H2M_Inhale_MALE_01_01A.", self)
         hint.setWordWrap(True)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
         buttons.accepted.connect(self._on_ok)
@@ -252,8 +258,6 @@ class BreathingCategoriesDialog(QDialog):
         self.tree.itemSelectionChanged.connect(self._update_buttons)
         self.tree.itemDoubleClicked.connect(lambda *_: self._edit_selected())
 
-        self.add_folder_button = QPushButton("+ Folder", self)
-        self.add_folder_button.clicked.connect(self._add_folder)
         self.add_category_button = QPushButton("+ Category", self)
         self.add_category_button.clicked.connect(self._add_category)
         self.edit_button = QPushButton("Rename / Edit", self)
@@ -261,7 +265,7 @@ class BreathingCategoriesDialog(QDialog):
         self.remove_button = QPushButton("Remove", self)
         self.remove_button.clicked.connect(self._remove_selected)
         tree_buttons = QHBoxLayout()
-        for button in (self.add_folder_button, self.add_category_button, self.edit_button, self.remove_button):
+        for button in (self.add_category_button, self.edit_button, self.remove_button):
             tree_buttons.addWidget(button)
         tree_buttons.addStretch(1)
 
@@ -290,7 +294,7 @@ class BreathingCategoriesDialog(QDialog):
         body.addWidget(health_box, 1)
 
         self.import_button = QPushButton("Import from .rpp...", self)
-        self.import_button.setToolTip("Add the categories, folders and health words another project added")
+        self.import_button.setToolTip("Add the categories and health words another project added")
         self.import_button.clicked.connect(self._import)
         save_button = QPushButton("Save", self)
         save_button.setObjectName("primary")
@@ -303,7 +307,7 @@ class BreathingCategoriesDialog(QDialog):
         bottom.addWidget(cancel_button)
         bottom.addWidget(save_button)
 
-        hint = QLabel("Built-in entries are greyed out and locked. Select a folder, then add to it.", self)
+        hint = QLabel("Built-in entries are greyed out and locked.", self)
         layout = QVBoxLayout(self)
         layout.addWidget(hint)
         layout.addLayout(body)
@@ -313,37 +317,19 @@ class BreathingCategoriesDialog(QDialog):
 
     # -- tree ------------------------------------------------------------------
 
-    def _rebuild(self, select: tuple | None = None) -> None:
-        """Redraw the tree and health words; `select` = ("folder", path) or ("category", path) to select."""
+    def _rebuild(self, select: str | None = None) -> None:
+        """Redraw the categories and health words; `select` = the path of a category to select."""
         self.tree.clear()
-        root = QTreeWidgetItem(self.tree, [b.TOP_FOLDER])
-        root.setData(0, _ROLE, ("folder", ""))
+        root = QTreeWidgetItem(self.tree, [f"{b.BREATHING_FOLDER}/{b.STANDARD_FOLDER}"])
+        root.setData(0, _ROLE, None)
         self._lock(root)
-        folders = {"": root}
-        for path in self.custom.all_folders():
-            parent = folders.get(path.rpartition("/")[0].lower(), root)
-            item = QTreeWidgetItem(parent, [path.rpartition("/")[2]])
-            item.setData(0, _ROLE, ("folder", path))
-            if not self.custom.is_custom_folder(path):
-                self._lock(item)
-            folders[path.lower()] = item
-        custom_by_path = {c.path: c for c in self.custom.categories}
+        custom_by_path = {c.path.lower(): c for c in self.custom.categories}
         for category in b.all_categories(self.custom):
-            parent = folders.get(category.folder.lower(), root)
-            name = category.name if category.name == category.label else f"{category.name}  (listed as {category.label})"
-            item = QTreeWidgetItem(parent, [name, category.mode, example_file_name(category)])
-            item.setData(0, _ROLE, ("category", category.path, custom_by_path.get(category.path)))
+            item = QTreeWidgetItem(root, [category.name, category.mode, example_file_name(category)])
+            item.setData(0, _ROLE, (category.path, custom_by_path.get(category.path.lower())))
             if not category.custom:
                 self._lock(item)
-        # Open only what leads to added entries; the 32 built-ins would bury them.
         root.setExpanded(True)
-        for item in self._all_items():
-            data = item.data(0, _ROLE)
-            added = data[2] is not None if data[0] == "category" else self.custom.is_custom_folder(data[1])
-            parent = item.parent() if added else None
-            while parent is not None:
-                parent.setExpanded(True)
-                parent = parent.parent()
 
         self.health_list.clear()
         for word in self.custom.all_health_words():
@@ -356,7 +342,7 @@ class BreathingCategoriesDialog(QDialog):
         if select:
             for item in self._all_items():
                 data = item.data(0, _ROLE)
-                if data[0] == select[0] and data[1].lower() == select[1].lower():
+                if data is not None and data[0].lower() == select.lower():
                     self.tree.setCurrentItem(item)
                     self.tree.scrollToItem(item)
                     break
@@ -375,30 +361,15 @@ class BreathingCategoriesDialog(QDialog):
             stack.extend(item.child(i) for i in range(item.childCount()))
 
     def _selected(self) -> tuple | None:
+        """(path, CustomCategory or None) of the selected category; None if none is selected."""
         items = self.tree.selectedItems()
         return items[0].data(0, _ROLE) if items else None
 
-    def _selected_folder(self) -> str | None:
-        """The selected folder, or the folder of the selected category (None if nothing selected)."""
-        data = self._selected()
-        if data is None:
-            return None
-        if data[0] == "folder":
-            return data[1]
-        return data[1][len(b.TOP_FOLDER) + 1 :].rpartition("/")[0]
-
     def _is_editable(self, data) -> bool:
-        if data is None:
-            return False
-        if data[0] == "folder":
-            return self.custom.is_custom_folder(data[1])
-        return data[2] is not None
+        return data is not None and data[1] is not None
 
     def _update_buttons(self) -> None:
         data = self._selected()
-        folder = self._selected_folder()
-        self.add_folder_button.setEnabled(folder is not None)
-        self.add_category_button.setEnabled(bool(folder))
         self.edit_button.setEnabled(self._is_editable(data))
         self.remove_button.setEnabled(self._is_editable(data))
         word = self._selected_health_word()
@@ -406,29 +377,10 @@ class BreathingCategoriesDialog(QDialog):
         self.edit_health_button.setEnabled(editable_word)
         self.remove_health_button.setEnabled(editable_word)
 
-    # -- folders and categories --------------------------------------------------
-
-    def _add_folder(self) -> None:
-        parent = self._selected_folder()
-        if parent is None:
-            return
-        name, ok = QInputDialog.getText(self, _TITLE, f"New folder in {b.TOP_FOLDER}/{parent}".rstrip("/") + ":")
-        if not ok:
-            return
-        try:
-            path = self.custom.add_folder(parent, name)
-        except BreathingError as exc:
-            QMessageBox.warning(self, _TITLE, str(exc))
-            return
-        self._changed = True
-        self._rebuild(("folder", path))
+    # -- categories ------------------------------------------------------------------
 
     def _add_category(self) -> None:
-        folder = self._selected_folder()
-        if not folder:
-            QMessageBox.information(self, _TITLE, "Select the folder the category goes in first.")
-            return
-        editor = CategoryEditor(self.custom, folder, parent=self)
+        editor = CategoryEditor(self.custom, parent=self)
         if editor.exec() != QDialog.DialogCode.Accepted:
             return
         try:
@@ -437,57 +389,33 @@ class BreathingCategoriesDialog(QDialog):
             QMessageBox.warning(self, _TITLE, str(exc))
             return
         self._changed = True
-        self._rebuild(("category", added[0].path))
+        self._rebuild(added[0].path)
 
     def _edit_selected(self) -> None:
         data = self._selected()
         if not self._is_editable(data):
             return
-        if data[0] == "folder":
-            old_name = data[1].rpartition("/")[2]
-            name, ok = QInputDialog.getText(self, _TITLE, "Rename folder:", text=old_name)
-            if not ok or name.strip() == old_name:
-                return
-            try:
-                changes = self.custom.rename_folder(data[1], name)
-            except BreathingError as exc:
-                QMessageBox.warning(self, _TITLE, str(exc))
-                return
-            parent = data[1].rpartition("/")[0]
-            select = ("folder", f"{parent}/{name.strip()}" if parent else name.strip())
-        else:
-            old = data[2]
-            editor = CategoryEditor(self.custom, old.folder, existing=old, parent=self)
-            if editor.exec() != QDialog.DialogCode.Accepted:
-                return
-            try:
-                change = self.custom.update_category(old, editor.categories[0])
-            except BreathingError as exc:
-                QMessageBox.warning(self, _TITLE, str(exc))
-                return
-            changes = [change] if change else []
-            select = ("category", editor.categories[0].path)
+        old = data[1]
+        editor = CategoryEditor(self.custom, existing=old, parent=self)
+        if editor.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            change = self.custom.update_category(old, editor.categories[0])
+        except BreathingError as exc:
+            QMessageBox.warning(self, _TITLE, str(exc))
+            return
         self._changed = True
-        self._offer_region_renames(changes)
-        self._rebuild(select)
+        self._offer_region_renames([change] if change else [])
+        self._rebuild(editor.categories[0].path)
 
     def _remove_selected(self) -> None:
         data = self._selected()
         if not self._is_editable(data):
             return
-        if data[0] == "folder":
-            inside = [c for c in self.custom.categories if bc.is_within(c.folder, data[1])]
-            question = f'Remove the folder "{data[1]}"'
-            question += f" and the {len(inside)} categor{'y' if len(inside) == 1 else 'ies'} in it?" if inside else "?"
-        else:
-            question = f'Remove the category "{data[2].name}"?'
-        question += "\n\nRegions already named stay as they are."
+        question = f'Remove the category "{data[1].name}"?\n\nRegions already named stay as they are.'
         if QMessageBox.question(self, _TITLE, question) != QMessageBox.StandardButton.Yes:
             return
-        if data[0] == "folder":
-            self.custom.remove_folder(data[1])
-        else:
-            self.custom.remove_category(data[2])
+        self.custom.remove_category(data[1])
         self._changed = True
         self._rebuild()
 
@@ -570,7 +498,7 @@ class BreathingCategoriesDialog(QDialog):
             QMessageBox.warning(self, _TITLE, f"Couldn't read that project: {exc}")
             return
         if other == bc.BreathingCustom():
-            QMessageBox.information(self, _TITLE, "That project has no added Breathing categories, folders or health words.\n\n"
+            QMessageBox.information(self, _TITLE, "That project has no added Breathing categories or health words.\n\n"
                                     "(Only what's been saved in it counts.)")
             return
         report = self.custom.merge(other)

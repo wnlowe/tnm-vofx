@@ -4,9 +4,10 @@ import pytest
 
 from tnm_vofx.region_tool.reaper_actions import (
     RegionAssignment,
-    category_prefix,
+    character_folder,
     create_regions,
     get_unmuted_selected_items_sorted,
+    region_folder,
     region_names,
     run_region_naming,
 )
@@ -75,50 +76,43 @@ def test_sorts_chronologically_with_track_tiebreak():
 
 
 @pytest.mark.parametrize(
-    ("category", "expected"),
-    [
-        ("Taunt", "Taunt"),
-        ("HeavyMantleExit", "Mantle/HeavyExit"),  # the example from the spec
-        ("HeavymantleExit", "Mantle/HeavyExit"),  # any capitalization
-        ("MANTLE_EXIT", "Mantle/EXIT"),
-        ("Heavy_Mantle_Exit", "Mantle/Heavy_Exit"),  # one separator kept between words
-        ("Heavy Mantle Exit", "Mantle/Heavy Exit"),
-        ("Heavy_MantleExit", "Mantle/Heavy_Exit"),
-        ("Mantle_Exit", "Mantle/Exit"),  # no dangling separator at the start...
-        ("HeavyExit_Mantle", "Mantle/HeavyExit"),  # ...or the end
-        ("MantleExit", "Mantle/Exit"),
-        ("Mantle", "Mantle"),  # nothing left: no empty middle part
-        ("  HeavyMantleExit  ", "Mantle/HeavyExit"),
-    ],
+    ("character", "expected"),
+    [("MALE_01", "MALE_01"), ("Male 01", "MALE_01"), ("  male   01 ", "MALE_01"), ("Bob", "BOB")],
 )
-def test_category_prefix(category, expected):
-    assert category_prefix(category) == expected
+def test_character_folder_is_uppercase_with_underscores(character, expected):
+    assert character_folder(character) == expected
+
+
+def test_region_folder_uses_the_category_exactly_as_in_the_sheet():
+    assert region_folder("Male 01", "ExtraLightMantle") == "MALE_01/VOX/MALE_01_ExtraLightMantle"
+    assert region_folder("MALE_01", " Grapple Normal ") == "MALE_01/VOX/MALE_01_Grapple Normal"
 
 
 def test_names_use_dlgids_then_missing_counted_from_one():
     # 8 items, 5 IDs: items 6-8 are MISSING_1..3.
     names = region_names("Bob", "Taunt", ["A", "B", "C", "D", "E"], 8)
     assert names == [
-        "Taunt/A",
-        "Taunt/B",
-        "Taunt/C",
-        "Taunt/D",
-        "Taunt/E",
-        "Taunt/MISSING_Bob_Taunt_1",
-        "Taunt/MISSING_Bob_Taunt_2",
-        "Taunt/MISSING_Bob_Taunt_3",
+        "BOB/VOX/BOB_Taunt/A",
+        "BOB/VOX/BOB_Taunt/B",
+        "BOB/VOX/BOB_Taunt/C",
+        "BOB/VOX/BOB_Taunt/D",
+        "BOB/VOX/BOB_Taunt/E",
+        "BOB/VOX/BOB_Taunt/MISSING_Bob_Taunt_1",
+        "BOB/VOX/BOB_Taunt/MISSING_Bob_Taunt_2",
+        "BOB/VOX/BOB_Taunt/MISSING_Bob_Taunt_3",
     ]
 
 
 def test_names_with_mantle_category_and_no_ids():
-    assert region_names("Bob", "HeavyMantleExit", [], 2) == [
-        "Mantle/HeavyExit/MISSING_Bob_HeavyMantleExit_1",
-        "Mantle/HeavyExit/MISSING_Bob_HeavyMantleExit_2",
+    # No "Mantle/..." folder any more: the whole category names the folder; MISSING names are unchanged.
+    assert region_names("Male 01", "HeavyMantleExit", [], 2) == [
+        "MALE_01/VOX/MALE_01_HeavyMantleExit/MISSING_Male 01_HeavyMantleExit_1",
+        "MALE_01/VOX/MALE_01_HeavyMantleExit/MISSING_Male 01_HeavyMantleExit_2",
     ]
 
 
 def test_names_with_more_ids_than_items():
-    assert region_names("Bob", "Taunt", ["A", "B", "C"], 1) == ["Taunt/A"]
+    assert region_names("Bob", "Taunt", ["A", "B", "C"], 1) == ["BOB/VOX/BOB_Taunt/A"]
 
 
 def test_create_regions_spans_item_and_adds_master_to_matrix():
@@ -142,9 +136,9 @@ def test_every_unmuted_item_gets_a_region_even_without_ids():
     result = run_region_naming(project, "Bob", "HeavyMantleExit", ["DLG_1"], existing_regions=[])
 
     assert [(r.start, r.name) for r in result.regions] == [
-        (1.0, "Mantle/HeavyExit/DLG_1"),
-        (2.0, "Mantle/HeavyExit/MISSING_Bob_HeavyMantleExit_1"),
-        (3.0, "Mantle/HeavyExit/MISSING_Bob_HeavyMantleExit_2"),
+        (1.0, "BOB/VOX/BOB_HeavyMantleExit/DLG_1"),
+        (2.0, "BOB/VOX/BOB_HeavyMantleExit/MISSING_Bob_HeavyMantleExit_1"),
+        (3.0, "BOB/VOX/BOB_HeavyMantleExit/MISSING_Bob_HeavyMantleExit_2"),
     ]
     assert (result.named_from_sheet, result.missing, result.unused_dlgids) == (1, 2, 0)
 
@@ -152,7 +146,7 @@ def test_every_unmuted_item_gets_a_region_even_without_ids():
 def test_run_reports_unused_ids():
     project = FakeProject([FakeItem(position=1.0, length=2.0, muted=False, track_index=0)])
     result = run_region_naming(project, "Bob", "Taunt", ["A", "B", "C"], existing_regions=[])
-    assert [r.name for r in result.regions] == ["Taunt/A"]
+    assert [r.name for r in result.regions] == ["BOB/VOX/BOB_Taunt/A"]
     assert (result.named_from_sheet, result.missing, result.unused_dlgids) == (1, 0, 2)
 
 

@@ -1,11 +1,12 @@
-"""Breathing categories, folders and health words added to a project in the category editor.
+"""Breathing categories and health words added to a project in the category editor.
 
 Kept free of Qt imports so it's unit-testable without Reaper (see tests/test_breathing_custom.py).
 
 The built-in categories (breathing.py) are locked. On top of them a project can add:
-- folders under BREATHING (anywhere, built-in folders included, e.g. EFFORTS/CLIMB);
-- categories in any folder, each with a mode, a health word and a file-name word
-  (Transitions: a code like H2M plus where in/out goes in the name);
+- Standard categories, each with a mode, a health word and a file-name word
+  (Transitions: a code like H2M plus where in/out goes in the name). Like the
+  built-ins, each gets a flat folder under GR named after it, split into Inhale
+  and Exhale: "Healthy Panting" -> <CHARACTER>/Breathing/GR/Healthy_Panting/Inhale;
 - health words beyond the core four, each with a Breath/Effort and a Transition word.
 
 Everything added can be renamed or removed; it's saved inside the .rpp (project
@@ -30,16 +31,20 @@ _WORD = re.compile(r"[A-Za-z0-9_]+")
 @dataclass(frozen=True)
 class CustomCategory:
     mode: str
-    folder: str  # path under BREATHING: "PANTING", "EFFORTS/CLIMB"
-    name: str  # the category folder and what the dialog lists: "Healthy Panting"
+    name: str  # what the dialog lists: "Healthy Panting" (its folder: Healthy_Panting)
     health: str  # a HealthWord name: "Healthy"
     kind: str  # file-name word ("panting") or, for Transitions, the code ("L2X")
-    # Transitions only: True -> "_CROSS_in_01A", False -> "_Inhale_CROSS_01A". Breath/Effort always True.
+    # Transitions only: True -> "_MALE_01_in_01A", False -> "_Inhale_MALE_01_01A". Breath/Effort always True.
     in_out_after_character: bool = True
 
     @property
+    def folder_name(self) -> str:
+        return b.folder_word(self.name)
+
+    @property
     def path(self) -> str:
-        return f"{b.TOP_FOLDER}/{self.folder}/{self.name}"
+        """The category folder below the character's folder: "Breathing/GR/Healthy_Panting"."""
+        return f"{b.BREATHING_FOLDER}/{b.STANDARD_FOLDER}/{self.folder_name}"
 
 
 def file_word(text: str) -> str:
@@ -75,26 +80,15 @@ def _check_word(word: str, what: str) -> str:
     return word
 
 
-def _parent(path: str) -> str:
-    return path.rpartition("/")[0]
-
-
-def is_within(path: str, folder: str) -> bool:
-    """True if `path` is `folder` or inside it (any capitalization)."""
-    path, folder = path.lower(), folder.lower()
-    return path == folder or path.startswith(folder + "/")
-
-
 @dataclass
 class MergeReport:
-    added: list[str] = field(default_factory=list)  # "Health word Exhausted", "Folder PANTING", ...
+    added: list[str] = field(default_factory=list)  # "Health word Exhausted", "Category Healthy Panting", ...
     kept: list[str] = field(default_factory=list)  # already here (this project's version kept) or not valid here
 
 
 @dataclass
 class BreathingCustom:
     health_words: list[HealthWord] = field(default_factory=list)  # added ones only
-    folders: list[str] = field(default_factory=list)  # added folder paths, parents before children
     categories: list[CustomCategory] = field(default_factory=list)
 
     # -- lookups ---------------------------------------------------------------
@@ -106,15 +100,6 @@ class BreathingCustom:
         key = name.strip().lower()
         return next((h for h in self.all_health_words() if h.name.lower() == key), None)
 
-    def all_folders(self) -> list[str]:
-        return [*b.BUILT_IN_FOLDERS, *self.folders]
-
-    def folder_exists(self, path: str) -> bool:
-        return path.lower() in (f.lower() for f in self.all_folders())
-
-    def is_custom_folder(self, path: str) -> bool:
-        return path.lower() in (f.lower() for f in self.folders)
-
     def to_breathing_category(self, category: CustomCategory) -> BreathingCategory | None:
         health = self.health_word(category.health)
         if health is None:
@@ -122,71 +107,18 @@ class BreathingCustom:
         is_transition = category.mode == b.TRANSITION
         return BreathingCategory(
             category.mode,
-            category.name,
-            category.folder,
+            category.folder_name,
+            b.STANDARD_FOLDER,
             health.transition_word if is_transition else health.breath_word,
             category.kind,
             in_out_after_character=category.in_out_after_character if is_transition else True,
+            display_name=category.name,
             custom=True,
         )
 
     def breathing_categories(self) -> list[BreathingCategory]:
         """The added categories, ready to name regions (see breathing.categories_for)."""
         return [c for c in map(self.to_breathing_category, self.categories) if c is not None]
-
-    def default_mode(self, folder: str) -> str:
-        """The mode of the categories already in (or under) a folder; Breath if there are none."""
-        for category in b.all_categories(self):
-            if is_within(category.folder, folder):
-                return category.mode
-        return b.BREATH
-
-    def _child_names(self, parent: str) -> list[str]:
-        """Names of the folders and categories directly in `parent` (lowercased)."""
-        names = [f.rpartition("/")[2].lower() for f in self.all_folders() if _parent(f).lower() == parent.lower()]
-        names += [c.name.lower() for c in b.all_categories(self) if c.folder.lower() == parent.lower()]
-        return names
-
-    # -- folders ---------------------------------------------------------------
-
-    def add_folder(self, parent: str, name: str) -> str:
-        """Add a folder under `parent` ("" = straight under BREATHING); returns its path."""
-        name = _check_segment(name, "folder")
-        if parent and not self.folder_exists(parent):
-            raise BreathingError(f'There is no folder "{parent}".')
-        if name.lower() in self._child_names(parent):
-            raise BreathingError(f'"{parent or b.TOP_FOLDER}" already has something called "{name}".')
-        path = f"{parent}/{name}" if parent else name
-        self.folders.append(path)
-        return path
-
-    def rename_folder(self, path: str, new_name: str) -> list[tuple[BreathingCategory, BreathingCategory]]:
-        """Rename an added folder; returns (before, after) for every category whose regions move."""
-        if not self.is_custom_folder(path):
-            raise BreathingError("Built-in folders can't be renamed.")
-        new_name = _check_segment(new_name, "folder")
-        parent = _parent(path)
-        old_name = path.rpartition("/")[2]
-        if new_name.lower() != old_name.lower() and new_name.lower() in self._child_names(parent):
-            raise BreathingError(f'"{parent or b.TOP_FOLDER}" already has something called "{new_name}".')
-        new_path = f"{parent}/{new_name}" if parent else new_name
-
-        def moved(folder: str) -> str:
-            return new_path + folder[len(path) :] if is_within(folder, path) else folder
-
-        before = self.breathing_categories()
-        self.folders = [moved(f) for f in self.folders]
-        self.categories = [replace(c, folder=moved(c.folder)) for c in self.categories]
-        return [(old, new) for old, new in zip(before, self.breathing_categories()) if old.path != new.path]
-
-    def remove_folder(self, path: str) -> list[CustomCategory]:
-        """Remove an added folder with everything in it; returns the categories removed."""
-        if not self.is_custom_folder(path):
-            raise BreathingError("Built-in folders can't be removed.")
-        removed = [c for c in self.categories if is_within(c.folder, path)]
-        self.folders = [f for f in self.folders if not is_within(f, path)]
-        self.categories = [c for c in self.categories if not is_within(c.folder, path)]
-        return removed
 
     # -- categories ------------------------------------------------------------
 
@@ -197,8 +129,6 @@ class BreathingCustom:
         name = _check_segment(category.name, "category")
         what = "Transition code" if category.mode == b.TRANSITION else "file-name word"
         kind = _check_word(category.kind, what)
-        if not category.folder or not self.folder_exists(category.folder):
-            raise BreathingError("Pick a folder for the category.")
         health = self.health_word(category.health)
         if health is None:
             raise BreathingError(f'There is no health word "{category.health}".')
@@ -213,11 +143,9 @@ class BreathingCustom:
         others = [c for c in self.categories if c != replacing]
         everyone = [*b.CATEGORIES, *[c for c in map(self.to_breathing_category, others) if c is not None]]
         if any(c.path.lower() == category.path.lower() for c in everyone):
-            raise BreathingError(f'"{category.folder}" already has a category called "{name}".')
-        if any(c.mode == category.mode and name.lower() in (c.name.lower(), c.label.lower()) for c in everyone):
+            raise BreathingError(f'{b.STANDARD_FOLDER} already has a category folder called "{category.folder_name}".')
+        if any(c.mode == category.mode and name.lower() == c.label.lower() for c in everyone):
             raise BreathingError(f'There is already a {category.mode} category called "{name}".')
-        if name.lower() in (f.rpartition("/")[2].lower() for f in self.all_folders() if _parent(f).lower() == category.folder.lower()):
-            raise BreathingError(f'"{category.folder}" already has a folder called "{name}".')
         return category
 
     def add_category(self, category: CustomCategory) -> CustomCategory:
@@ -227,7 +155,7 @@ class BreathingCustom:
 
     def add_categories(self, categories: list[CustomCategory]) -> list[CustomCategory]:
         """Add several at once: all of them, or (on any problem) none."""
-        trial = BreathingCustom(list(self.health_words), list(self.folders), list(self.categories))
+        trial = BreathingCustom(list(self.health_words), list(self.categories))
         added = [trial.add_category(c) for c in categories]
         self.categories = trial.categories
         return added
@@ -306,14 +234,6 @@ class BreathingCustom:
                 report.added.append(f"Health word {word.name}")
             except BreathingError:
                 report.kept.append(f"Health word {word.name}")
-        for folder in other.folders:
-            if self.folder_exists(folder):
-                continue  # already here: nothing to report
-            try:
-                self.add_folder(_parent(folder), folder.rpartition("/")[2])
-                report.added.append(f"Folder {folder}")
-            except BreathingError:
-                report.kept.append(f"Folder {folder}")
         for category in other.categories:
             try:
                 self.add_category(category)
@@ -331,7 +251,6 @@ class BreathingCustom:
                 {"name": h.name, "breath_word": h.breath_word, "transition_word": h.transition_word}
                 for h in self.health_words
             ],
-            "folders": list(self.folders),
             "categories": [asdict(c) for c in self.categories],
         }
         text = json.dumps(data, separators=(",", ":"))
@@ -354,14 +273,12 @@ class BreathingCustom:
                 custom.add_health_word(HealthWord(entry["name"], entry["breath_word"], entry["transition_word"]))
             except (BreathingError, KeyError, TypeError, AttributeError):
                 pass
-        for folder in data.get("folders", []):
-            try:
-                custom.add_folder(_parent(folder), folder.rpartition("/")[2])
-            except (BreathingError, AttributeError):
-                pass
         for entry in data.get("categories", []):
             try:
-                custom.add_category(CustomCategory(**entry))
+                # Older projects also saved folders and a "folder" per category: every
+                # category now gets its own folder under GR, so they're ignored.
+                fields = {key: value for key, value in entry.items() if key != "folder"}
+                custom.add_category(CustomCategory(**fields))
             except (BreathingError, TypeError, AttributeError):
                 pass
         return custom
@@ -390,7 +307,7 @@ def save_breathing_custom(project, custom: BreathingCustom) -> None:
 
 
 def read_breathing_custom_from_rpp(path) -> BreathingCustom:
-    """Another project's added categories, read from its saved .rpp file."""
+    """Another project's added categories and health words, read from its saved .rpp file."""
     from tnm_vofx.region_tool.settings import read_rpp_ext_state
 
     return BreathingCustom.from_json(read_rpp_ext_state(path, EXT_STATE_SECTION, EXT_STATE_KEY))
@@ -403,19 +320,22 @@ _NUMBER = r"(?P<num>\d+[A-Za-z]*)"
 
 def _renamed(old: BreathingCategory, new: BreathingCategory, name: str) -> str | None:
     """`name` as it would have been named in `new` (None if it isn't one of `old`'s regions)."""
-    folder = old.path + "/"
-    if not name.lower().startswith(folder.lower()):
+    match = re.fullmatch(rf"(?P<char_folder>[^/]+)/{re.escape(old.path)}/(?P<rest>.+)", name, re.IGNORECASE)
+    if not match:
         return None
-    base = re.escape(f"{old.path}/vox_breath_{old.health_word}_{old.kind}_")
-    if old.in_out_after_character:
-        match = re.fullmatch(base + rf"(?P<char>.+)_(?P<dir>in|out)_{_NUMBER}", name, re.IGNORECASE)
-        direction = match and match["dir"].lower()
-    else:
-        match = re.fullmatch(base + rf"(?P<word>Inhale|Exhale)_(?P<char>.+)_{_NUMBER}", name, re.IGNORECASE)
-        direction = match and (b.IN if match["word"].lower() == "inhale" else b.OUT)
-    if match:
-        return f"{new.path}/{new.stem(match['char'], direction)}{match['num']}"
-    return new.path + "/" + name[len(folder) :]  # not a file name we recognise: just move the folder
+    folder = f"{match['char_folder']}/{new.path}/"
+    file = re.fullmatch(r"(?P<dir_folder>Inhale|Exhale)/(?P<file>[^/]+)", match["rest"], re.IGNORECASE)
+    if file:
+        base = re.escape(f"vox_breath_{old.health_word}_{old.kind}_")
+        if old.in_out_after_character:
+            parts = re.fullmatch(base + rf"(?P<char>.+)_(?P<dir>in|out)_{_NUMBER}", file["file"], re.IGNORECASE)
+            direction = parts and parts["dir"].lower()
+        else:
+            parts = re.fullmatch(base + rf"(?P<word>Inhale|Exhale)_(?P<char>.+)_{_NUMBER}", file["file"], re.IGNORECASE)
+            direction = parts and (b.IN if parts["word"].lower() == "inhale" else b.OUT)
+        if parts:
+            return f"{folder}{file['dir_folder']}/{new.stem(parts['char'], direction)}{parts['num']}"
+    return folder + match["rest"]  # not a file name we recognise: just move the folder
 
 
 def region_renames(

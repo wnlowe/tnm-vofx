@@ -6,24 +6,22 @@ stand-ins (see tests/test_reaper_actions.py) without a running Reaper.
 Every unmuted selected item gets a region spanning it, in timeline order. The
 names come from the spreadsheet's DLG IDs (rows matching Character+Category,
 in sheet order) for as long as there are IDs; the remaining items are named
-MISSING_<Character>_<Category>_1, _2, ... Each name is prefixed with the category:
+MISSING_<Character>_<Category>_1, _2, ... Each name is a path in the delivery layout:
 
-    <Category>/<DLG ID or MISSING_<Character>_<Category>_n>
-    <Word>/<Category without Word>/<DLG ID or MISSING_<Character>_<Category>_n>
+    <CHARACTER>/VOX/<CHARACTER>_<Category>/<DLG ID or MISSING_<Character>_<Category>_n>
+    MALE_01/VOX/MALE_01_ExtraLightMantle/DLG_0001
 
-The second form applies when the category contains a "folder word" (any
-capitalization) from the machine-wide list in Configure Spreadsheet -- by
-default a list of action words (see DEFAULT_FOLDER_WORDS). If several listed
-words appear, the first one in the list wins.
+<CHARACTER> is the Character uppercased with spaces as underscores ("Male 01" ->
+"MALE_01", see character_folder); the Category is written exactly as in the sheet.
 
 Regions already in the project are respected, so running the tool again (or on
 more items later) never repeats a name:
 
 - A DLG ID that already ends a region's name (DLG IDs are unique) is skipped;
   the items take the next unused IDs.
-- The MISSING number continues after the highest one already used with the
-  same prefix, Character and Category.
-- An item already covered by a region with the same prefix is skipped: it
+- The MISSING number continues after the highest one already used in the
+  same folder, for the same Character and Category.
+- An item already covered by a region in the same folder is skipped: it
   doesn't get a second region.
 
 "Pre-existing" (entered in the dialog, remembered per Character+Category) is for
@@ -38,35 +36,12 @@ from dataclasses import dataclass, field
 
 logger = logging.getLogger("tnm_vofx.region_tool.reaper_actions")
 
-_SEPARATOR = r"[_\-\s]"
-# Default folder words, in priority order (first match wins). Longer words come
-# before words they contain ("JumpLand" before "Jump") so the longer one is found.
-DEFAULT_FOLDER_WORDS = (
-    "BodyFall",
-    "Build",
-    "BulletHitReact",
-    "GenericEffort",
-    "Grapple",
-    "JumpLand",
-    "Jump",
-    "Mantle",
-    "MeleeAttackExit",
-    "MeleeAttack",
-    "MeleeHitReact",
-    "PushLift",
-    "Throw",
-    "KillStealth",
-    "Death",
-    "Stabbed",
-    "Flesh",
-    "Armor",
-    "ExtraLight",
-    "Light",
-    "Medium",
-    "Heavy",
-    "Exhales",
-    "Exit",
-)
+VOX_FOLDER = "VOX"
+
+
+def character_folder(character: str) -> str:
+    """The Character as the delivery's top folder: uppercased, spaces as underscores ("Male 01" -> "MALE_01")."""
+    return "_".join(character.split()).upper()
 
 
 # Region edges round-trip through Reaper as doubles; treat edges this close as equal.
@@ -87,7 +62,7 @@ class ExistingRegion:
 
     @property
     def folder(self) -> str:
-        """Everything before the last "/", lowercased: "Mantle/HeavyExit/DLG_1" -> "mantle/heavyexit"."""
+        """Everything before the last "/", lowercased: "MALE_01/VOX/MALE_01_Taunt/DLG_1" -> "male_01/vox/male_01_taunt"."""
         return self.name.rpartition("/")[0].strip().lower()
 
     @property
@@ -186,41 +161,10 @@ def suggest_from_marker(marker: str | None, candidates: list[str], aliases: dict
     return matches[0] if matches else ""
 
 
-def category_prefix(category: str, folder_words=DEFAULT_FOLDER_WORDS) -> str:
-    """The region-name prefix for a category (examples with folder word "Mantle").
-
-    "LightAttack"        -> "LightAttack"
-    "HeavyMantleExit"    -> "Mantle/HeavyExit"
-    "Heavy_Mantle_Exit"  -> "Mantle/Heavy_Exit"   (one separator kept between the remaining words)
-    "Mantle_Exit"        -> "Mantle/Exit"         (no separator left dangling)
-    "Mantle"             -> "Mantle"
-
-    The folder is spelled as the word is written in the list; the first listed
-    word found in the category is used.
-    """
-    category = category.strip()
-    for word in folder_words:
-        word = word.strip()
-        if not word:
-            continue
-        # The word (any capitalization) with the separators on either side, so they can be tidied.
-        pattern = re.compile(rf"({_SEPARATOR}*){re.escape(word)}({_SEPARATOR}*)", re.IGNORECASE)
-        if pattern.search(category):
-            rest = _remove_word(pattern, category)
-            return f"{word}/{rest}" if rest else word
-    return category
-
-
-def _remove_word(pattern: re.Pattern, category: str) -> str:
-    def tidy(match: re.Match) -> str:
-        before, after = match.group(1), match.group(2)
-        at_edge = match.start() == 0 or match.end() == len(category)
-        # Between two remaining words: keep one separator if there was one on
-        # either side ("Heavy_MantleExit" -> "Heavy_Exit"), none if "Mantle"
-        # was glued on ("HeavyMantleExit" -> "HeavyExit"). At an edge: drop them.
-        return "" if at_edge else (before or after)[:1]
-
-    return pattern.sub(tidy, category).strip("_- ")
+def region_folder(character: str, category: str) -> str:
+    """The folder a Character+Category's regions go in: "MALE_01/VOX/MALE_01_ExtraLightMantle"."""
+    folder = character_folder(character)
+    return f"{folder}/{VOX_FOLDER}/{folder}_{category.strip()}"
 
 
 def missing_stem(character: str, category: str) -> str:
@@ -233,11 +177,10 @@ def region_names(
     category: str,
     dlgids: list[str],
     count: int,
-    folder_words=DEFAULT_FOLDER_WORDS,
     first_missing: int = 1,
 ) -> list[str]:
     """Names for `count` regions: DLG IDs while they last, then MISSING_<Character>_<Category>_<first_missing>, ..."""
-    prefix = category_prefix(category, folder_words)
+    prefix = region_folder(character, category)
     stem = missing_stem(character, category)
     names = []
     for index in range(count):
@@ -286,14 +229,6 @@ def get_unmuted_selected_items_sorted(project) -> list:
     return sorted(items, key=sort_key)
 
 
-def assign_names(
-    items: list, character: str, category: str, dlgids: list[str], folder_words=DEFAULT_FOLDER_WORDS
-) -> list[RegionAssignment]:
-    """One assignment per item, in the given (chronological) order."""
-    names = region_names(character, category, dlgids, len(items), folder_words)
-    return [RegionAssignment(item=item, name=name) for item, name in zip(items, names)]
-
-
 def create_regions(project, assignments: list[RegionAssignment]) -> list:
     """Create one region per assignment, spanning the item's start/end.
 
@@ -330,7 +265,6 @@ def run_region_naming(
     character: str,
     category: str,
     dlgids_in_spreadsheet_order: list[str],
-    folder_words=DEFAULT_FOLDER_WORDS,
     existing_regions: list[ExistingRegion] | None = None,
     pre_existing: int = 0,
 ) -> NamingResult:
@@ -342,7 +276,7 @@ def run_region_naming(
     """
     if existing_regions is None:
         existing_regions = read_existing_regions(project)
-    prefix = category_prefix(category, folder_words)
+    prefix = region_folder(character, category)
     pre_existing = max(0, pre_existing)
     ids_pre_existing = dlgids_in_spreadsheet_order[:pre_existing]
     remaining = dlgids_in_spreadsheet_order[pre_existing:]
@@ -354,7 +288,7 @@ def run_region_naming(
     available = [dlgid for dlgid in remaining if dlgid.strip().lower() not in in_session_keys]
     first_missing = next_missing_number(prefix, missing_stem(character, category), existing_regions)
 
-    names = region_names(character, category, available, len(items), folder_words, first_missing)
+    names = region_names(character, category, available, len(items), first_missing)
     regions = create_regions(project, [RegionAssignment(item, name) for item, name in zip(items, names)])
     named = min(len(items), len(available))
     return NamingResult(
