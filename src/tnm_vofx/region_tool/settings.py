@@ -179,6 +179,10 @@ class CategoryMapping:
         return self.sheet if self.folder_from == FOLDER_FROM_SHEET else self.marker
 
 
+# The list a machine starts with, until Configure Spreadsheet saves its own.
+DEFAULT_CATEGORY_MAPPINGS = (CategoryMapping("Grapple Light", "Grapple Normal", FOLDER_FROM_MARKER),)
+
+
 def clean_category_mappings(mappings) -> list[CategoryMapping]:
     """Trimmed; rows missing either name dropped; one row per sheet category (ignoring case), first kept."""
     cleaned: list[CategoryMapping] = []
@@ -220,12 +224,12 @@ def _category_mappings_path():
 def load_category_mappings() -> list[CategoryMapping]:
     path = _category_mappings_path()
     if not path.is_file():
-        return []
+        return list(DEFAULT_CATEGORY_MAPPINGS)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
-        return []
-    return clean_category_mappings(data) if isinstance(data, list) else []
+        return list(DEFAULT_CATEGORY_MAPPINGS)
+    return clean_category_mappings(data) if isinstance(data, list) else list(DEFAULT_CATEGORY_MAPPINGS)
 
 
 def save_category_mappings(mappings: list[CategoryMapping]) -> None:

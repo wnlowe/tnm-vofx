@@ -7,6 +7,7 @@ from tests.test_existing_regions import items_at, names
 from tests.test_reaper_actions import FakeProject
 from tnm_vofx.region_tool.reaper_actions import run_region_naming, suggest_from_marker
 from tnm_vofx.region_tool.settings import (
+    DEFAULT_CATEGORY_MAPPINGS,
     FOLDER_FROM_MARKER,
     FOLDER_FROM_SHEET,
     CategoryMapping,
@@ -72,14 +73,17 @@ def test_clean_category_mappings():
 
 
 def test_save_and_load(app_data):
+    assert load_category_mappings() == list(DEFAULT_CATEGORY_MAPPINGS) == [GRAPPLE]  # nothing saved yet
+    jump = CategoryMapping("Jump Small", "Jump Light")
+    save_category_mappings([jump, CategoryMapping("", "")])
+    assert load_category_mappings() == [jump]
+    save_category_mappings([])  # a deliberately emptied list stays empty
     assert load_category_mappings() == []
-    save_category_mappings([GRAPPLE, CategoryMapping("", "")])
-    assert load_category_mappings() == [GRAPPLE]
 
 
 def test_load_survives_a_broken_file(app_data):
     (app_data / settings_module.CATEGORY_MAPPINGS_FILENAME).write_text("{not json", encoding="utf-8")
-    assert load_category_mappings() == []
+    assert load_category_mappings() == list(DEFAULT_CATEGORY_MAPPINGS)
 
 
 def test_settings_dialog_edits_the_mappings(app_data, qtbot, monkeypatch):
