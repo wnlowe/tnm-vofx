@@ -26,17 +26,45 @@ Transitions don't use it.
 Transitions come in sets (01A, 01B, ... 02A, ...); a new run starts at the set
 after the highest one already in the session for that category, character and
 direction.
+
+Xeno breathing (Type "Cross Xeno" or "Stealth Xeno" in the dialog) copies the
+reference set _DNE_TNM/Match Files/BREATHING REF/XENO_BREATHING, folders included,
+under its own top folder XENO_BREATHING. Inhales and exhales go in their own
+subfolders:
+
+    XENO_BREATHING/CROSS_XENO/Breathing/Heavy(Sprint)/Healthy/Inhale/vox_breath_default_heavy_XENO_CROSS_in_001
+    XENO_BREATHING/STEALTH_XENO/Breathing/Idle/Exhales/VOX_BRTH_XENO_STEALTH_M_01_XL_Exhale_01
+    XENO_BREATHING/CROSS_XENO/Breathing_TICS/Idle/VOX_XENO_CROSS_01_Mumble_Confused_01
+    XENO_BREATHING/STEALTH_XENO/Breathing_TICs/Weeping (Plays when idle or Running)/VOX_XENO_STEALTH_M_01_Weeping_01
+
+Cross Xeno breaths have three-digit numbers, as in the reference. Tics have no
+in/out and are numbered like breaths (Pre-existing included), per tic type.
+The character part is whatever the Character field holds, uppercased.
 """
 
 import re
 from dataclasses import dataclass, field
 
 TOP_FOLDER = "BREATHING"
+XENO_TOP_FOLDER = "XENO_BREATHING"
 
 BREATH = "Breath"
 EFFORT = "Effort"
 TRANSITION = "Transition"
-MODES = (BREATH, EFFORT, TRANSITION)
+TIC = "Tic"
+MODES = (BREATH, EFFORT, TRANSITION)  # Standard breathing (and what the category editor can add)
+
+# Types in the dialog: each has its own modes and categories.
+STANDARD = "Standard"
+CROSS_XENO = "Cross Xeno"
+STEALTH_XENO = "Stealth Xeno"
+CREATURES = (STANDARD, CROSS_XENO, STEALTH_XENO)
+_CREATURE_MODES = {STANDARD: MODES, CROSS_XENO: (BREATH, EFFORT, TIC), STEALTH_XENO: (BREATH, TIC)}
+
+# How a category builds its file names (see BreathingCategory.stem).
+STYLE_VOX_BREATH = "vox_breath"  # vox_breath_default_heavy_CROSS_in_01
+STYLE_STEALTH = "stealth"  # VOX_BRTH_XENO_STEALTH_M_01_XL_Inhale_01
+STYLE_TIC = "tic"  # VOX_XENO_CROSS_01_Mumble_Confused_01
 
 IN = "in"
 OUT = "out"
@@ -106,6 +134,12 @@ class BreathingCategory:
     display_name: str = ""
     # Added to this project in the category editor (see breathing_custom.py), not built in.
     custom: bool = False
+    creature: str = STANDARD
+    top_folder: str = TOP_FOLDER
+    style: str = STYLE_VOX_BREATH
+    # (inhale, exhale) subfolders of the category folder, if they're split ("Inhale", "Exhale").
+    direction_folders: tuple[str, ...] = ()
+    digits: int = 2  # how many digits the number has at least (_01, or _001)
 
     @property
     def label(self) -> str:
@@ -113,16 +147,48 @@ class BreathingCategory:
         return self.display_name or self.name
 
     @property
-    def path(self) -> str:
-        return f"{TOP_FOLDER}/{self.folder}/{self.name}"
+    def alias(self) -> str | None:
+        """The folder name, when it also finds the category but isn't listed ("Healthy Jog")."""
+        if self.creature != STANDARD or self.name == self.label:
+            return None  # xeno folder names ("Healthy", "Idle") are shared by several categories
+        return self.name
 
-    def stem(self, character: str, direction: str) -> str:
+    @property
+    def path(self) -> str:
+        return f"{self.top_folder}/{self.folder}/{self.name}"
+
+    @property
+    def key(self) -> str:
+        """Tells categories apart (tic types share a folder); what Pre-existing is remembered under."""
+        return f"{self.path}/{self.kind}" if self.style == STYLE_TIC else self.path
+
+    def region_folders(self) -> list[str]:
+        """The folders this category's regions go in."""
+        if not self.direction_folders:
+            return [self.path]
+        return [f"{self.path}/{folder}" for folder in self.direction_folders]
+
+    def stem(self, character: str, direction: str | None) -> str:
         """Everything before the number, e.g. "vox_breath_default_effort_heavy_CROSS_in_"."""
         character = character.strip().upper()
+        word = "Inhale" if direction == IN else "Exhale"
+        if self.style == STYLE_TIC:
+            return f"VOX_{character}_{self.kind}_"
+        if self.style == STYLE_STEALTH:
+            return f"VOX_BRTH_{character}_{self.kind}_{word}_"
         if self.in_out_after_character:
             return f"vox_breath_{self.health_word}_{self.kind}_{character}_{direction}_"
-        word = "Inhale" if direction == IN else "Exhale"
         return f"vox_breath_{self.health_word}_{self.kind}_{word}_{character}_"
+
+    def prefix(self, character: str, direction: str | None) -> str:
+        """The full region name before the number: folder(s) and stem."""
+        folder = self.path
+        if self.direction_folders:
+            folder += "/" + self.direction_folders[0 if direction == IN else 1]
+        return f"{folder}/{self.stem(character, direction)}"
+
+    def number(self, number: int) -> str:
+        return f"{number:0{self.digits}d}"
 
 
 def _build_categories() -> tuple[BreathingCategory, ...]:
@@ -155,6 +221,80 @@ def _build_categories() -> tuple[BreathingCategory, ...]:
 
 CATEGORIES = _build_categories()
 
+# -- xeno categories (folders and words copied from the XENO_BREATHING reference) ----
+
+# Cross Xeno: (folder under CROSS_XENO/Breathing, what the dialog shows, file-name word, mode)
+_CROSS_INTENSITIES = (
+    ("Idle", "Idle (Extra Light)", "xtra_light", BREATH),
+    ("Light(Walk)", "Light (Walk)", "light", BREATH),
+    ("Medium(Jog)", "Medium (Jog)", "medium", BREATH),
+    ("Heavy(Sprint)", "Heavy (Sprint)", "heavy", BREATH),
+    ("Effort(Light) -Crouch Idle+Walk", "Effort Light (Crouch Idle+Walk)", "effort_light", EFFORT),
+    ("Effort(Heavy) - Crouch Full Speed Walk", "Effort Heavy (Crouch Full Speed Walk)", "effort_heavy", EFFORT),
+)
+_CROSS_HEALTH = ("Healthy", "Injured")
+# Cross Xeno tics: (folder under CROSS_XENO/Breathing_TICS, what the dialog shows, file-name word).
+# The doubled "Mumble_Mumble" is as in the reference.
+_CROSS_TICS = (
+    ("Idle", "Idle Mumble Confused", "Mumble_Confused"),
+    ("Idle", "Idle Mumble Stable", "Mumble_Stable"),
+    ("Idle", "Idle Mumble Story", "Mumble_Story"),
+    ("Idle", "Idle Tics Agitated", "Tics_Agitated"),
+    ("Idle", "Idle Tics Environment Calm", "Tics_Environment_Calm"),
+    ("Jog", "Jog Mumble Confused", "Jog_Mumble_Mumble_Confused"),
+    ("Jog", "Jog Mumble Stable", "Jog_Mumble_Mumble_Stable"),
+    ("Jog", "Jog Mumble Story", "Jog_Mumble_Story"),
+    ("Jog", "Jog Mumble Story Confused", "Jog_Mumble_Story_Confused"),
+)
+# Stealth Xeno: (folder under STEALTH_XENO/Breathing, what the dialog shows, intensity code)
+_STEALTH_INTENSITIES = (("Idle", "Idle (Extra Light)", "XL"), ("Medium(Sprint)", "Medium (Sprint)", "M"))
+# Stealth Xeno tics: (folder under STEALTH_XENO/Breathing_TICs, what the dialog shows, file-name word)
+_STEALTH_TICS = (
+    ("Mumble_Fear (Plays when idle or running)", "Mumble Fear", "Mumble_Fear"),
+    ("Mumble_Hate (Plays when idle or running)", "Mumble Hate", "Mumble_Hate"),
+    ("Weeping (Plays when idle or Running)", "Weeping", "Weeping"),
+)
+
+
+def _build_xeno_categories() -> tuple[BreathingCategory, ...]:
+    xeno = {"top_folder": XENO_TOP_FOLDER}
+    categories = []
+    for folder, shown, kind, mode in _CROSS_INTENSITIES:
+        for health in _CROSS_HEALTH:
+            categories.append(
+                BreathingCategory(
+                    mode, health, f"CROSS_XENO/Breathing/{folder}", _HEALTH_WORD[health], kind,
+                    display_name=f"{health} {shown}", creature=CROSS_XENO,
+                    direction_folders=("Inhale", "Exhale"), digits=3, **xeno,
+                )
+            )  # fmt: skip
+    for folder, shown, kind in _CROSS_TICS:
+        categories.append(
+            BreathingCategory(
+                TIC, folder, "CROSS_XENO/Breathing_TICS", "", kind,
+                display_name=shown, creature=CROSS_XENO, style=STYLE_TIC, **xeno,
+            )
+        )  # fmt: skip
+    for folder, shown, kind in _STEALTH_INTENSITIES:
+        categories.append(
+            BreathingCategory(
+                BREATH, folder, "STEALTH_XENO/Breathing", "", kind,
+                display_name=shown, creature=STEALTH_XENO, style=STYLE_STEALTH,
+                direction_folders=("Inhales", "Exhales"), **xeno,
+            )
+        )  # fmt: skip
+    for folder, shown, kind in _STEALTH_TICS:
+        categories.append(
+            BreathingCategory(
+                TIC, folder, "STEALTH_XENO/Breathing_TICs", "", kind,
+                display_name=shown, creature=STEALTH_XENO, style=STYLE_TIC, **xeno,
+            )
+        )  # fmt: skip
+    return tuple(categories)
+
+
+XENO_CATEGORIES = _build_xeno_categories()
+
 
 def _built_in_folders() -> tuple[str, ...]:
     """Every folder under BREATHING the built-in categories use, parents included, parents first."""
@@ -174,27 +314,36 @@ BUILT_IN_FOLDERS = _built_in_folders()
 
 
 def all_categories(custom=None) -> tuple[BreathingCategory, ...]:
+    """The Standard categories: built-in plus the project's added ones."""
     return CATEGORIES + (tuple(custom.breathing_categories()) if custom is not None else ())
 
 
-def categories_for(mode: str, custom=None) -> list[BreathingCategory]:
-    return [category for category in all_categories(custom) if category.mode == mode]
+def modes_for(creature: str) -> tuple[str, ...]:
+    return _CREATURE_MODES[creature]
 
 
-def find_category(mode: str, name: str, custom=None) -> BreathingCategory | None:
+def categories_for(mode: str, custom=None, creature: str = STANDARD) -> list[BreathingCategory]:
+    pool = all_categories(custom) if creature == STANDARD else XENO_CATEGORIES
+    return [category for category in pool if category.mode == mode and category.creature == creature]
+
+
+def find_category(mode: str, name: str, custom=None, creature: str = STANDARD) -> BreathingCategory | None:
     """The category with this dialog name or folder name (any capitalization)."""
     key = name.strip().lower()
-    return next((c for c in categories_for(mode, custom) if key in (c.label.lower(), c.name.lower())), None)
+    return next(
+        (c for c in categories_for(mode, custom, creature) if key in (c.label.lower(), (c.alias or "").lower())),
+        None,
+    )
 
 
-def labels_for(mode: str, custom=None) -> list[str]:
+def labels_for(mode: str, custom=None, creature: str = STANDARD) -> list[str]:
     """What the dialog lists for a mode."""
-    return [category.label for category in categories_for(mode, custom)]
+    return [category.label for category in categories_for(mode, custom, creature)]
 
 
-def search_aliases(mode: str, custom=None) -> dict[str, str]:
+def search_aliases(mode: str, custom=None, creature: str = STANDARD) -> dict[str, str]:
     """Folder names that aren't listed but should still find their category: {"Healthy Jog": "Healthy Medium"}."""
-    return {c.name: c.label for c in categories_for(mode, custom) if c.name != c.label}
+    return {c.alias: c.label for c in categories_for(mode, custom, creature) if c.alias}
 
 
 def directions(choice: str, count: int) -> list[str]:
@@ -251,16 +400,19 @@ def breath_names(
     existing_names: list[str],
     pre_existing: int = 0,
 ) -> list[str]:
-    """Breath/Effort region names, numbering each direction on from the session and the pre-existing files."""
+    """Breath/Effort/Tic region names, numbering each direction on from the session and the pre-existing files.
+
+    Tics have no direction: pass None for each item.
+    """
     pre_existing = max(0, pre_existing)
     next_number = {}
     names = []
     for direction in item_directions:
-        prefix = f"{category.path}/{category.stem(character, direction)}"
+        prefix = category.prefix(character, direction)
         if direction not in next_number:
             used = _numbers_used(prefix, existing_names, with_letter=False)
             next_number[direction] = max(max(used, default=0), pre_existing + len(used)) + 1
-        names.append(f"{prefix}{next_number[direction]:02d}")
+        names.append(f"{prefix}{category.number(next_number[direction])}")
         next_number[direction] += 1
     return names
 
@@ -279,10 +431,10 @@ def overlapping_pre_existing(
     overlapping = []
     for direction in dict.fromkeys(item_directions):
         stem = category.stem(character, direction)
-        prefix = f"{category.path}/{stem}"
+        prefix = category.prefix(character, direction)
         for number in sorted(_numbers_used(prefix, existing_names, with_letter=False)):
             if number <= pre_existing:
-                overlapping.append(f"{stem}{number:02d}")
+                overlapping.append(f"{stem}{category.number(number)}")
     return overlapping
 
 
@@ -296,7 +448,7 @@ def transition_names(
     existing_names: list[str],
 ) -> list[str]:
     """Transition region names: sets 01A, 01B, ... continuing after the highest set in the session."""
-    prefix = f"{category.path}/{category.stem(character, direction)}"
+    prefix = category.prefix(character, direction)
     first_set = _highest_number(prefix, existing_names, with_letter=True) + 1
     names = []
     for set_index, size in enumerate(set_sizes(count, sets, per_set)):
@@ -329,10 +481,11 @@ def run_breathing(
 
     Transitions take `direction_choice` ALL_IN or ALL_OUT (no combos) and are split
     into sets; Breath/Effort ignore sets, and Transitions ignore pre_existing
-    (see the module docstring). existing_regions defaults to the project's
-    own regions (read from Reaper). Items already covered by a region in this
-    category's folder are skipped, like Name Regions does, so running it twice
-    doesn't name anything twice. Nothing is created if the request is invalid.
+    (see the module docstring). Tics ignore the direction and sets.
+    existing_regions defaults to the project's own regions (read from Reaper).
+    Items already covered by a region in this category's folder(s) are skipped,
+    like Name Regions does, so running it twice doesn't name anything twice.
+    Nothing is created if the request is invalid.
     """
     from tnm_vofx.region_tool import reaper_actions
 
@@ -342,12 +495,21 @@ def run_breathing(
         existing_regions = reaper_actions.read_existing_regions(project)
     existing_names = [region.name for region in existing_regions]
     selected = reaper_actions.get_unmuted_selected_items_sorted(project)
-    items = [item for item in selected if not reaper_actions.is_already_named(item, category.path, existing_regions)]
+    folders = category.region_folders()
+    items = [
+        item
+        for item in selected
+        if not any(reaper_actions.is_already_named(item, folder, existing_regions) for folder in folders)
+    ]
     skipped = len(selected) - len(items)
     if not items:
         return BreathingResult([], [], len(selected), skipped)
 
-    if category.mode == TRANSITION:
+    if category.mode == TIC:
+        item_directions = [None] * len(items)
+        names = breath_names(category, character, item_directions, existing_names, pre_existing)
+        overlapping = overlapping_pre_existing(category, character, item_directions, existing_names, pre_existing)
+    elif category.mode == TRANSITION:
         if direction_choice not in (ALL_IN, ALL_OUT):
             raise BreathingError("Transitions are all Inhale or all Exhale.")
         direction = IN if direction_choice == ALL_IN else OUT

@@ -70,6 +70,11 @@ class BreathingDialog(QDialog):
         self.status_label = QLabel(self)
         self.status_label.setWordWrap(True)
 
+        # Standard / Cross Xeno / Stealth Xeno: each has its own modes and categories.
+        self.type_combo = QComboBox(self)
+        self.type_combo.addItems(breathing.CREATURES)
+        self.type_combo.currentTextChanged.connect(self._on_type_changed)
+
         self.mode_combo = QComboBox(self)
         self.mode_combo.addItems(breathing.MODES)
         self.mode_combo.currentTextChanged.connect(self._on_mode_changed)
@@ -114,6 +119,8 @@ class BreathingDialog(QDialog):
         self.sets_hint.setWordWrap(True)
 
         form = QFormLayout()
+        self._form = form
+        form.addRow("Type", self.type_combo)
         form.addRow("Mode", self.mode_combo)
         form.addRow("Direction", self.direction_combo)
 
@@ -204,6 +211,7 @@ class BreathingDialog(QDialog):
 
     def _set_inputs_enabled(self, enabled: bool) -> None:
         for widget in (
+            self.type_combo,
             self.mode_combo,
             self.direction_combo,
             self.character_field,
@@ -221,30 +229,48 @@ class BreathingDialog(QDialog):
         mode = self.mode_combo.currentText()
         if mode == breathing.TRANSITION:
             return None
-        category = breathing.find_category(mode, self.category_field.value(), self._custom)
+        category = breathing.find_category(mode, self.category_field.value(), self._custom, self._creature())
         if category is None:
             return None
-        return pre_existing_key(PRE_EXISTING_BREATHING, self.character_field.value(), category.path)
+        return pre_existing_key(PRE_EXISTING_BREATHING, self.character_field.value(), category.key)
 
     def _show_saved_pre_existing(self, _text: str = "") -> None:
         key = self._pre_existing_key()
         self.pre_existing_spin.setValue(self._pre_existing.get(key, 0) if key else 0)
 
-    # -- mode ----------------------------------------------------------------
+    # -- type and mode -------------------------------------------------------
+
+    def _creature(self) -> str:
+        return self.type_combo.currentText()
+
+    def _on_type_changed(self, creature: str) -> None:
+        """Each type has its own modes; keep the mode if the new type has it too."""
+        mode = self.mode_combo.currentText()
+        modes = breathing.modes_for(creature)
+        self.mode_combo.blockSignals(True)
+        self.mode_combo.clear()
+        self.mode_combo.addItems(modes)
+        if mode in modes:
+            self.mode_combo.setCurrentText(mode)
+        self.mode_combo.blockSignals(False)
+        self._on_mode_changed(self.mode_combo.currentText())
 
     def _on_mode_changed(self, mode: str) -> None:
         """Each mode has its own categories and direction choices; re-suggest the category from the marker."""
-        names = breathing.labels_for(mode, self._custom)
-        aliases = breathing.search_aliases(mode, self._custom)  # old names ("Healthy Jog") find "Healthy Medium"
+        creature = self._creature()
+        names = breathing.labels_for(mode, self._custom, creature)
+        # Old names ("Healthy Jog") find "Healthy Medium".
+        aliases = breathing.search_aliases(mode, self._custom, creature)
         self.category_field.set_candidates(names, aliases)
         suggestion = reaper_actions.suggest_from_marker(self._marker, names, aliases)
-        logger.info("Breathing category suggestion (%s) from marker %r: %r", mode, self._marker, suggestion)
+        logger.info("Breathing category suggestion (%s %s) from marker %r: %r", creature, mode, self._marker, suggestion)
         self.category_field.set_value(suggestion)
 
         is_transition = mode == breathing.TRANSITION
         self.direction_combo.clear()
         for label, choice in _TRANSITION_DIRECTIONS if is_transition else _BREATH_DIRECTIONS:
             self.direction_combo.addItem(label, choice)
+        self._form.setRowVisible(self.direction_combo, mode != breathing.TIC)  # tics have no in/out
         self.sets_row.setVisible(is_transition)
         self.sets_hint.setVisible(is_transition)
         self.pre_existing_row.setVisible(not is_transition)
@@ -269,8 +295,11 @@ class BreathingDialog(QDialog):
             return
         self._custom = editor.custom
         typed = self.category_field.value()
-        mode = self.mode_combo.currentText()
-        self.category_field.set_candidates(breathing.labels_for(mode, self._custom), breathing.search_aliases(mode, self._custom))
+        mode, creature = self.mode_combo.currentText(), self._creature()
+        self.category_field.set_candidates(
+            breathing.labels_for(mode, self._custom, creature),
+            breathing.search_aliases(mode, self._custom, creature),
+        )
         self.category_field.set_value(typed)
 
     # -- confirm -------------------------------------------------------------
@@ -282,9 +311,11 @@ class BreathingDialog(QDialog):
         if not character or not category_name:
             QMessageBox.warning(self, "Breathing", "Pick both a Character and a Category.")
             return
-        category = breathing.find_category(mode, category_name, self._custom)
+        creature = self._creature()
+        category = breathing.find_category(mode, category_name, self._custom, creature)
         if category is None:
-            QMessageBox.warning(self, "Breathing", f'"{category_name}" isn\'t a {mode} category. Pick one from the list.')
+            kind = mode if creature == breathing.STANDARD else f"{creature} {mode}"
+            QMessageBox.warning(self, "Breathing", f'"{category_name}" isn\'t a {kind} category. Pick one from the list.')
             return
         if character not in spreadsheet.unique_values(self._sheet, self._settings.character_col):
             answer = QMessageBox.question(
@@ -323,7 +354,7 @@ class BreathingDialog(QDialog):
         self._settings.last_character = character
         save_project_settings(self._project, self._settings)
         if mode != breathing.TRANSITION:
-            key = pre_existing_key(PRE_EXISTING_BREATHING, character, category.path)
+            key = pre_existing_key(PRE_EXISTING_BREATHING, character, category.key)
             remember_pre_existing(self._project, self._pre_existing, key, pre_existing)
 
         skipped = (
