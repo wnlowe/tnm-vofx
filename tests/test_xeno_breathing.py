@@ -1,4 +1,4 @@
-"""Xeno breathing (Xeno / Stealth Xeno, breaths and tics) in the delivery layout, file names from XENO_BREATHING."""
+"""Xeno breathing (Xeno / Stealth Xeno / Guardian, breaths and tics) in the delivery layout."""
 
 import pytest
 
@@ -18,17 +18,19 @@ def cat(creature, mode, label):
 
 
 def test_each_type_has_its_own_modes():
-    assert b.CREATURES == ("Standard", "Xeno", "Stealth Xeno")
+    assert b.CREATURES == ("Standard", "Xeno", "Stealth Xeno", "Guardian")
     assert b.modes_for(b.STANDARD) == (b.BREATH, b.EFFORT, b.TRANSITION)
     assert b.modes_for(b.XENO) == (b.BREATH, b.EFFORT, b.TIC)
     assert b.modes_for(b.STEALTH_XENO) == (b.BREATH, b.TIC)
+    assert b.modes_for(b.GUARDIAN) == (b.BREATH,)
 
 
 def test_category_counts():
     assert len(b.categories_for(b.BREATH, creature=b.XENO)) == 8  # 4 intensities x Healthy/Injured
     assert len(b.categories_for(b.EFFORT, creature=b.XENO)) == 4
     assert len(b.categories_for(b.TIC, creature=b.XENO)) == 3
-    assert len(b.categories_for(b.BREATH, creature=b.STEALTH_XENO)) == 2
+    assert len(b.categories_for(b.BREATH, creature=b.STEALTH_XENO)) == 3
+    assert b.labels_for(b.BREATH, creature=b.GUARDIAN) == ["Guardian"]
     assert len(b.categories_for(b.TIC, creature=b.STEALTH_XENO)) == 3
 
 
@@ -56,9 +58,11 @@ def test_standard_lists_are_separate():
         (b.XENO, b.EFFORT, "Injured Effort Light (Crouch Idle+Walk)", b.IN,
          f"{X}/Injured/Effort_Light/Inhale/vox_breath_injured_effort_light_MALE_01_in_001"),
         (b.STEALTH_XENO, b.BREATH, "Idle (Extra Light)", b.OUT,
-         f"{S}/Breathing_Idle/Exhale/VOX_BRTH_MALE_01_XL_Exhale_01"),
+         f"{S}/Breathing_Idle/Exhale/VOX_BRTH_XENO_STEALTH_M_01_XL_Exhale_01"),
         (b.STEALTH_XENO, b.BREATH, "Running", b.IN,
-         f"{S}/Breathing_Running/Inhale/VOX_BRTH_MALE_01_M_Inhale_01"),
+         f"{S}/Breathing_Running/Inhale/VOX_BRTH_XENO_STEALTH_M_01_M_Inhale_01"),
+        (b.STEALTH_XENO, b.BREATH, "Attack", b.OUT,
+         f"{S}/Breathing_Attack/Exhale/VOX_BRTH_XENO_STEALTH_M_01_H_Exhale_01"),
     ],
 )  # fmt: skip
 def test_breath_names(creature, mode, label, direction, expected):
@@ -78,6 +82,30 @@ def test_breath_names(creature, mode, label, direction, expected):
 )  # fmt: skip
 def test_tic_names_have_no_inhale_or_exhale_folder(creature, label, expected):
     assert b.breath_names(cat(creature, b.TIC, label), "MALE_01", [None], []) == [expected]
+
+
+@pytest.mark.parametrize(
+    ("character", "expected"),
+    [
+        ("MALE_01", "M_01"),
+        ("FEMALE_02", "F_02"),
+        ("STEALTH_XENO_FEMALE_04", "F_04"),
+        ("ENEMY_MALE_03", "M_03"),
+        ("LAYLA", "LAYLA"),
+    ],
+)
+def test_gender_code(character, expected):
+    assert b.gender_code(character) == expected
+
+
+def test_guardian_names():
+    category = cat(b.GUARDIAN, b.BREATH, "Guardian")
+    folder = "ENEMY_MALE_01/Breathing/Guardian"
+    assert b.breath_names(category, "ENEMY_MALE_01", b.directions(b.COMBO_OUT_FIRST, 3), []) == [
+        f"{folder}/Exhale/vox_breath_xeno_guardian_ENEMY_MALE_01_out_001",
+        f"{folder}/Inhale/vox_breath_xeno_guardian_ENEMY_MALE_01_in_001",
+        f"{folder}/Exhale/vox_breath_xeno_guardian_ENEMY_MALE_01_out_002",
+    ]
 
 
 def test_xeno_numbers_continue_per_direction_folder():
@@ -122,8 +150,8 @@ def test_items_already_named_in_either_direction_folder_are_skipped():
     project = FakeProject(items(2))
     first = b.run_breathing(project, category, "MALE_01", b.COMBO_OUT_FIRST, existing_regions=[])
     assert [r.name.rpartition("/Breathing_Idle/")[2] for r in first.regions] == [
-        "Exhale/VOX_BRTH_MALE_01_XL_Exhale_01",
-        "Inhale/VOX_BRTH_MALE_01_XL_Inhale_01",
+        "Exhale/VOX_BRTH_XENO_STEALTH_M_01_XL_Exhale_01",
+        "Inhale/VOX_BRTH_XENO_STEALTH_M_01_XL_Inhale_01",
     ]
     existing = [ExistingRegion(r.start, r.end, r.name) for r in project.created_regions]
     second = b.run_breathing(project, category, "MALE_01", b.ALL_IN, existing_regions=existing)
@@ -151,6 +179,10 @@ def test_dialog_type_switches_modes_and_tics_hide_direction(qtbot):
     assert dialog.category_field.value() == "Weeping"
     assert not dialog._form.isRowVisible(dialog.direction_combo)
     assert not dialog.pre_existing_row.isHidden()
+
+    dialog.type_combo.setCurrentText(b.GUARDIAN)
+    assert modes() == [b.BREATH]
+    assert dialog.category_field.value() == "Guardian"
 
     dialog.type_combo.setCurrentText(b.STANDARD)
     assert modes() == list(b.MODES)

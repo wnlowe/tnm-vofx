@@ -70,7 +70,7 @@ class BreathingDialog(QDialog):
         self.status_label = QLabel(self)
         self.status_label.setWordWrap(True)
 
-        # Standard / Xeno / Stealth Xeno: each has its own modes and categories.
+        # Standard / Xeno / Stealth Xeno / Guardian: each has its own modes and categories.
         self.type_combo = QComboBox(self)
         self.type_combo.addItems(breathing.CREATURES)
         self.type_combo.currentTextChanged.connect(self._on_type_changed)
@@ -264,7 +264,8 @@ class BreathingDialog(QDialog):
         self.category_field.set_candidates(names, aliases)
         suggestion = reaper_actions.suggest_from_marker(self._marker, names, aliases)
         logger.info("Breathing category suggestion (%s %s) from marker %r: %r", creature, mode, self._marker, suggestion)
-        self.category_field.set_value(suggestion)
+        # A lone category (Guardian) needs no picking.
+        self.category_field.set_value(names[0] if len(names) == 1 else suggestion)
 
         is_transition = mode == breathing.TRANSITION
         self.direction_combo.clear()

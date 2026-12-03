@@ -12,8 +12,9 @@ effort and transition splits into Inhale and Exhale; tics have no in/out:
     MALE_01/Breathing/GR/Healthy_Transition_Heavy/Inhale/vox_breath_Normal_H2M_Inhale_MALE_01_01A
     MALE_01/Breathing/Xeno/Healthy/Effort_Heavy/Exhale/vox_breath_default_effort_heavy_MALE_01_out_001
     MALE_01/Breathing/Xeno/TICS/Mumble_Fear (Plays when idle or running)/VOX_MALE_01_Mumble_Fear_01
-    MALE_01/Breathing/Stealth Xeno/Breathing_Idle/Inhale/VOX_BRTH_MALE_01_XL_Inhale_01
+    MALE_01/Breathing/Stealth Xeno/Breathing_Idle/Inhale/VOX_BRTH_XENO_STEALTH_M_01_XL_Inhale_01
     MALE_01/Breathing/Stealth Xeno/TICS/Weeping (Plays when idle or running)/VOX_MALE_01_Weeping_01
+    ENEMY_MALE_01/Breathing/Guardian/Exhale/vox_breath_xeno_guardian_ENEMY_MALE_01_out_001
 
 The Standard type's folder is GR. Its folders are flat: "<Health>_<Intensity>",
 e.g. Healthy_Extra_Light, Heavily_Injured_Effort_Light, Weak_Transition_Heavy
@@ -35,7 +36,11 @@ Transitions come in sets (01A, 01B, ... 02A, ...); a new run starts at the set
 after the highest one already in the session for that category, character and
 direction.
 
-Xeno breaths have three-digit numbers, as in the reference. Tics have no in/out
+Stealth Xeno intensities are coded XL (idle), M (running) and H (attack), and their
+file names shorten the character to its gender and number (MALE_01 -> M_01). Guardian
+has no intensities: one category, with Inhale and Exhale.
+
+Xeno and Guardian breaths have three-digit numbers. Tics have no in/out
 and are numbered like breaths (Pre-existing included), per tic type. The
 character part of a file name is the Character uppercased with spaces as underscores.
 """
@@ -59,14 +64,16 @@ MODES = (BREATH, EFFORT, TRANSITION)  # Standard breathing (and what the categor
 STANDARD = "Standard"
 XENO = "Xeno"
 STEALTH_XENO = "Stealth Xeno"
-CREATURES = (STANDARD, XENO, STEALTH_XENO)
-CREATURE_FOLDERS = {STANDARD: "GR", XENO: "Xeno", STEALTH_XENO: "Stealth Xeno"}
+GUARDIAN = "Guardian"
+CREATURES = (STANDARD, XENO, STEALTH_XENO, GUARDIAN)
+CREATURE_FOLDERS = {STANDARD: "GR", XENO: "Xeno", STEALTH_XENO: "Stealth Xeno", GUARDIAN: "Guardian"}
 STANDARD_FOLDER = CREATURE_FOLDERS[STANDARD]
-_CREATURE_MODES = {STANDARD: MODES, XENO: (BREATH, EFFORT, TIC), STEALTH_XENO: (BREATH, TIC)}
+_CREATURE_MODES = {STANDARD: MODES, XENO: (BREATH, EFFORT, TIC), STEALTH_XENO: (BREATH, TIC), GUARDIAN: (BREATH,)}
 
 # How a category builds its file names (see BreathingCategory.stem).
 STYLE_VOX_BREATH = "vox_breath"  # vox_breath_default_heavy_MALE_01_in_01
-STYLE_STEALTH = "stealth"  # VOX_BRTH_MALE_01_XL_Inhale_01
+STYLE_STEALTH = "stealth"  # VOX_BRTH_XENO_STEALTH_M_01_XL_Inhale_01
+STYLE_GUARDIAN = "guardian"  # vox_breath_xeno_guardian_ENEMY_MALE_01_out_001
 STYLE_TIC = "tic"  # VOX_MALE_01_Mumble_Fear_01
 
 IN = "in"
@@ -111,6 +118,17 @@ def folder_word(text: str) -> str:
     return "_".join(text.split())
 
 
+def gender_code(character: str) -> str:
+    """The gender and number in a character folder name: "MALE_01" -> "M_01", "ENEMY_FEMALE_02" -> "F_02".
+
+    A name without them is returned unchanged.
+    """
+    found = re.search(r"(?:^|_)(FE)?MALE_(\d+)(?=_|$)", character)
+    if found is None:
+        return character
+    return f"{'F' if found[1] else 'M'}_{found[2]}"
+
+
 class BreathingError(ValueError):
     """A problem with the request the user can fix; the message is shown as-is."""
 
@@ -135,7 +153,7 @@ CORE_HEALTH_WORDS = tuple(
 class BreathingCategory:
     mode: str
     name: str  # the category folder: "Healthy_Effort_Heavy", "Effort_Heavy", "Breathing_Idle"
-    folder: str  # path under Breathing: "GR", "Xeno/Healthy", "Stealth Xeno/TICS"
+    folder: str  # path under Breathing: "GR", "Xeno/Healthy", "Stealth Xeno/TICS"; "" for Guardian
     health_word: str
     kind: str  # "effort_heavy", "xtra_light", "H2M", ...
     # Transitions only: the Weak ones use "_MALE_01_in_01A" instead of "_Inhale_MALE_01_01A".
@@ -160,7 +178,7 @@ class BreathingCategory:
     @property
     def path(self) -> str:
         """The category folder below the character's folder: "Breathing/GR/Healthy_Light"."""
-        return f"{BREATHING_FOLDER}/{self.folder}/{self.name}"
+        return "/".join(part for part in (BREATHING_FOLDER, self.folder, self.name) if part)
 
     @property
     def key(self) -> str:
@@ -184,7 +202,9 @@ class BreathingCategory:
         if self.style == STYLE_TIC:
             return f"VOX_{character}_{self.kind}_"
         if self.style == STYLE_STEALTH:
-            return f"VOX_BRTH_{character}_{self.kind}_{word}_"
+            return f"VOX_BRTH_XENO_STEALTH_{gender_code(character)}_{self.kind}_{word}_"
+        if self.style == STYLE_GUARDIAN:
+            return f"vox_breath_xeno_guardian_{character}_{direction}_"
         if self.in_out_after_character:
             return f"vox_breath_{self.health_word}_{self.kind}_{character}_{direction}_"
         return f"vox_breath_{self.health_word}_{self.kind}_{word}_{character}_"
@@ -235,7 +255,11 @@ _XENO_INTENSITIES = (
 )
 _XENO_HEALTH = ("Healthy", "Injured")
 # Stealth Xeno: (folder under Stealth Xeno, what the dialog shows, intensity code)
-_STEALTH_INTENSITIES = (("Breathing_Idle", "Idle (Extra Light)", "XL"), ("Breathing_Running", "Running", "M"))
+_STEALTH_INTENSITIES = (
+    ("Breathing_Idle", "Idle (Extra Light)", "XL"),
+    ("Breathing_Running", "Running", "M"),
+    ("Breathing_Attack", "Attack", "H"),
+)
 # Tics, the same for Xeno and Stealth Xeno: (folder under <type>/TICS, what the dialog shows, file-name word)
 _TICS = (
     ("Mumble_Fear (Plays when idle or running)", "Mumble Fear", "Mumble_Fear"),
@@ -273,6 +297,12 @@ def _build_xeno_categories() -> tuple[BreathingCategory, ...]:
             )
         )  # fmt: skip
     categories += _tic_categories(STEALTH_XENO)
+    # Guardian has no intensities: its Inhale and Exhale sit right in Breathing/Guardian.
+    categories.append(
+        BreathingCategory(
+            BREATH, CREATURE_FOLDERS[GUARDIAN], "", "", "", creature=GUARDIAN, style=STYLE_GUARDIAN, digits=3,
+        )
+    )  # fmt: skip
     return tuple(categories)
 
 
